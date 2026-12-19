@@ -162,9 +162,18 @@ def checklist(items):
 
 def leg_map(leg):
     url = web(leg['url'])
-    return [block('embed', url=url, height=SPEC['map_height'], caption=leg['pair']),
-            text([span('在'+leg.get('provider','百度地图')+'打开 ↗', link=url),
-                  '　·　'+leg['time']+'　·　'+leg['distance']+'公里'])]
+    frame = block('embed', url=url, height=SPEC['map_height'], caption=leg['pair'])
+    link = text([span('在'+leg.get('provider','百度地图')+'打开 ↗', link=url),
+                 '　·　'+leg['time']+'　·　'+leg['distance']+'公里'])
+    if 'screenshot' not in leg:
+        need(not leg.get('blocked'), '预览受阻须补真实地图截图')
+        return [frame,link]
+    shot = leg['screenshot']
+    caption = leg['pair']+'　·　'+string(shot['credit'])
+    photo = block('image',asset=string(shot['path']),caption=caption,component='route_capture')
+    if leg.get('blocked'):
+        return [photo, link, text(span('在线预览受限 · '+string(leg['blocked']),color='gray'))]
+    return [frame,link,fold('查看备用地图截图 · '+leg['pair'],[photo],component='map_backup')]
 
 
 def map_group(group):

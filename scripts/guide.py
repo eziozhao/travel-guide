@@ -3,6 +3,9 @@
 import argparse
 from hashlib import sha256
 from charts import charts
+from route_media import check_maps, offline_required
+from offline_pack import exports, archive
+from zipfile import BadZipFile
 from elevation import assess, known
 from copy import deepcopy
 from decimal import InvalidOperation
@@ -79,6 +82,8 @@ def run(args):
     decision = assess(data)
     report['profile'] = dict(scope=decision.scope,kind=decision.kind,trigger=decision.trigger,
                              dates=list(decision.rows))
+    if not demo:
+        check_maps(data, root)
     plan = build(data)
     report['counts'] = inspect(plan,data)
     report['story_review'] = story_reviews(data['attractions'])
@@ -95,15 +100,20 @@ def run(args):
     observations = {name:'pending' for name in ui_items(plan)}
     files = {'layout.json':dump(plan),'guide.html':html,'ui-checks.json':dump(observations)}
     for kind in ('html','notion'):
-        if trip['delivery'] in (kind,'both'):
+        if trip['delivery'] in (kind,'both') or (kind=='html' and offline_required(data)):
             template = dict(target='guide.html' if kind=='html' else trip['notion_target'],
                             revision=revision,evidence=dict.fromkeys(('colors','columns','route','profile'),''),
                             observations={k:'pending' for k in ui_items(plan,kind=='html')})
             files[kind+'-review.template.json'] = dump(template)
+    if not demo and args.command!='verify':
+        extra = exports(data, plan, root)
+        files.update(extra)
     if args.command=='build':
         args.out.mkdir(parents=True,exist_ok=False)
         for name,value in files.items():
             (args.out/name).write_text(value,encoding='utf8')
+    if not demo and args.command!='verify' and offline_required(data):
+        archive(args.out, extra, args.command=='build')
     if args.command!='verify':
         report['errors'].extend(diff(plan,read(args.out/'layout.json')))
         for name in files.keys()-{'layout.json'}:
@@ -117,7 +127,7 @@ def run(args):
             evidence(snapshot,revision,args.target)
             report['errors'].extend(published(plan,snapshot,args.target))
         if args.command=='accept':
-            if trip['delivery'] in ('html','both') or args.html_review:
+            if offline_required(data) or args.html_review:
                 need(args.html_review,'缺少 HTML 实测记录')
                 html_review = read(args.html_review)
                 evidence(html_review,revision,'guide.html')
@@ -150,7 +160,7 @@ def main():
     args = parser.parse_args()
     try:
         report = run(args)
-    except (OSError,ValueError,TypeError,KeyError,IndexError,AttributeError,InvalidOperation,
+    except (BadZipFile,ImportError,OSError,ValueError,TypeError,KeyError,IndexError,AttributeError,InvalidOperation,
             OverflowError,StopIteration,RecursionError) as exc:
         print(dump({'delivery_ready':False,'errors':[f'{type(exc).__name__} {exc}']}),file=sys.stderr)
         return 2

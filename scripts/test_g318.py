@@ -18,6 +18,7 @@ from build_guide import build
 from components import ASSETS, SPEC
 from guide import dump, read, evidence
 from notion_snapshot import extract, spans
+from test_routes import TestRoutes, sample_captures
 from render_html import media, render
 
 EXAMPLE = ASSETS/'g318-example.json'
@@ -380,6 +381,7 @@ class TestG318(unittest.TestCase):
                 pixel=b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
                 for file in ['lake.jpg','lane.jpg','cover.jpg','route.png']:
                     (root/file).write_bytes(pixel)
+                sample_captures(d,root)
                 manifest,out,review=root/'input.json',root/'out',root/'review.json'
                 manifest.write_text(dump(d))
                 cli=[sys.executable,'-B',str(CLI)]
@@ -427,6 +429,9 @@ class TestG318(unittest.TestCase):
         with TemporaryDirectory() as path:
             root = Path(path)
             Image.new('RGB',(800,900),'white').save(root/'terrain.png')
+            with self.assertRaisesRegex(ValueError,'底图'):
+                charts(data,root,True)
+            Image.linear_gradient('L').resize((800,900)).save(root/'terrain.png')
             charts(data,root,True)
             charts(data,root)
             with self.assertRaises(ValueError):
@@ -548,9 +553,11 @@ class TestG318(unittest.TestCase):
                 day['movement']='三小时'
             # Synthetic single-pixel file for testing the embed path only.
             pixel = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+            sample_captures(data,root)
             snap = mock_snapshot(build(data))
             for asset in snap['attachments']:
-                (root/asset).write_bytes(pixel)
+                if not (root/asset).exists():
+                    (root/asset).write_bytes(pixel)
             trip = root/'trip.json'
             trip.write_text(dump(data))
             result = root/'local'
@@ -558,7 +565,7 @@ class TestG318(unittest.TestCase):
             def code(*args):
                 return subprocess.run(script+list(args),capture_output=True).returncode
             self.assertEqual(code('build',trip,result),0)
-            self.assertEqual((result/'guide.html').read_text().count('data:image/png;base64,'),5)
+            self.assertEqual((result/'guide.html').read_text().count('data:image/png;base64,'),9)
             self.assertEqual(code('check',trip,result),1)
             for a in data['attractions']:
                 a['images'][0].update(visual_verified=True)

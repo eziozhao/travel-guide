@@ -89,6 +89,11 @@ async function test() {
               buttons[0].click();
             } else if (child.matches("details")) {
               const summary = child.querySelector("summary");
+              const backup = child.matches(".map-backup");
+              if (backup) {
+                expect(child.open && !visible(child.previousElementSibling.previousElementSibling),"Offline fallback");
+                summary.click();
+              }
               expect(!child.open && visible(summary),"Initial fold");
               summary.click();
               expect(child.open && visible(child.lastElementChild),"Expand");
@@ -101,6 +106,7 @@ async function test() {
               await visit(child);
               summary.click();
               expect(!child.open,"Collapse");
+              if (backup) summary.click();
               folds++;
             } else if (child.matches('input[type="checkbox"]')) {
               const initial = child.checked;
@@ -131,6 +137,15 @@ async function test() {
         return {width:innerWidth,sights,tabs,folds,checks,images,maps,full,movement,altitudeDays:dailyHeights.length};
       });
       console.log(JSON.stringify(result));
+    }
+    // Exercise connectivity changes while all external requests remain intercepted.
+    if (await page.locator("details.map-backup").count()) {
+      for (const offline of [false,true]) {
+        await page.context().setOffline(offline);
+        await page.waitForFunction(state => navigator.onLine!==state &&
+          [...document.querySelectorAll("details.map-backup")].every(shot =>
+            shot.open===state && shot.previousElementSibling.previousElementSibling.hidden===state),offline);
+      }
     }
     assert.deepEqual(errors,[]);
   } finally {

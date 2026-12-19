@@ -9,8 +9,17 @@ from elevation import assess, height_rows, known
 
 
 def needs_map(data):
-    # Fly-and-drive guides can use a flight tab while still containing driving days.
-    return data['transport']['self_drive'] or any(d.get('driving_hours_range') for d in data['days'])
+    transport = data['transport']
+    if transport['self_drive'] or transport.get('road_trip') or transport.get('charter'):
+        return True
+    if any(x in transport.get('tab','') for x in ('包车','公路旅行','跨城用车')):
+        return True
+    for day in data['days']:
+        if day.get('driving_hours_range') or any(x in day.get('movement','') for x in ('包车','自驾','城际公路')):
+            return True
+        if any(leg.get('mode') in ('drive','charter','intercity_road') for leg in day['legs']):
+            return True
+    return False
 
 
 def validate(data):
@@ -21,7 +30,7 @@ def validate(data):
     decision = assess(data)
     if needs_map(data):
         m = guide['route_map']
-        need(m.get('style')=='geographic','自驾路线须为地理图，禁用流程图和九宫格')
+        need(m.get('style')=='geographic','公路行程须为地理图，禁用流程图和九宫格')
         known(m.get('credit'))
         known(m.get('base'))
         need(m['projection'] in ('mercator','linear'),'底图投影错误')
@@ -31,8 +40,8 @@ def validate(data):
         names = set()
         for i,d in enumerate(data['days']):
             route = d.get('map_route',d['route'])
-            need(isinstance(route,list) and (route or not d.get('driving_hours_range')),
-                 d['date']+' 自驾日地图路线不能为空')
+            need(isinstance(route,list) and (route or not (d.get('driving_hours_range') or d['legs'])),
+                 d['date']+' 公路行车日地图路线不能为空')
             aliases = m.get('aliases',{})
             ordered = [aliases.get(p,p) for p in d['route']]
             if 'map_route' in d:
@@ -118,6 +127,31 @@ def profile_image(data,font):
     return img
 
 
+def route_lanes(points):
+    """Deduplicate consecutive visits and separate the two directions in pixels."""
+    edges = dict.fromkeys(zip(points, points[1:]))
+    lanes = []
+    for (x,y),(u,v) in edges:
+        length = math.hypot(u-x,v-y)
+        if length < 1:
+            continue
+        paired = ((u,v),(x,y)) in edges
+        dx,dy = (u-x)/length,(v-y)/length
+        offset = 10 if paired else 0
+        def point(t,side=0):
+            return (x+dx*t-dy*(offset+side), y+dy*t+dx*(offset+side))
+        triangle = []
+        if paired:
+            need(length>=56,'往返节点太近，请放大地图或合并同城点并补分段图')
+        if paired or length>65:
+            size = min(11 if paired else 18, (length-40)*0.32)
+            mid = length/2 + min(length*.1, max(0,(length-72)/3))
+            half = size*.8
+            triangle = [point(mid+size),point(mid-size,half),point(mid-size,-half)]
+        lanes.append(([point(0),point(length)],triangle,paired))
+    return lanes
+
+
 def route_image(data,font,base):
     days = data['days']
     m = data['guide']['route_map']
@@ -125,6 +159,9 @@ def route_image(data,font,base):
     img,g,put = canvas(2340,h,font)
     from PIL import Image
     with Image.open(base) as terrain:
+        preview = terrain.convert('RGB')
+        preview.thumbnail((128,128))
+        need(max(preview.getcolors(16384))[0]<.94*preview.width*preview.height,'疑似空白地理底图')
         scale = min(1400/terrain.width,(h-120)/terrain.height)
         W,H = round(terrain.width*scale),round(terrain.height*scale)
         left,upper = (1400-W)//2, (h-120-H)//2
@@ -137,22 +174,16 @@ def route_image(data,font,base):
         return left+W*(x-w)/(e-w),upper+H*(lat(n)-lat(y))/(lat(n)-lat(s))
     places = [p for day in days for p in day.get('map_route',day['route'])]
     stops = {day['overnight'] for day in days[:-1]}
-    arrows = 0
-    for a,b in zip(places,places[1:]):
-        x,y = pos(a)
-        u,v = pos(b)
-        length = math.hypot(u-x,v-y)
-        if length<1:
-            continue
-        g.line((x,y,u,v),PAPER,19)
-        g.line((x,y,u,v),GREEN,10)
-        if length>65:
-            arrows += 1
-            dx,dy = (u-x)/length,(v-y)/length
-            X,Y = x*.39+u*.61,y*.39+v*.61
-            g.polygon([(X+20*dx,Y+20*dy),(X-16*dx+15*dy,Y-16*dy-15*dx),
-                       (X-16*dx-15*dy,Y-16*dy+15*dx)],GREEN)
-    need(arrows,'底图比例太小或坐标重复，未能绘制方向箭头')
+    lanes = route_lanes([pos(p) for p in places])
+    # Paint all casings first so the return stroke never erases the other arrow.
+    for line,triangle,paired in lanes:
+        g.line(line,PAPER,14 if paired else 19)
+    for line,triangle,paired in lanes:
+        g.line(line,GREEN,7 if paired else 10)
+    for line,triangle,paired in lanes:
+        if triangle:
+            g.polygon(triangle,GREEN)
+    need(any(tri for _,tri,_ in lanes),'底图比例太小或坐标重复，未能绘制方向箭头')
     labels = [put(58,58,'↑ N',36,halo=4)]
     for p in dict.fromkeys(places):
         x,y = pos(p)

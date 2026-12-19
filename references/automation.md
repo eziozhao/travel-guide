@@ -2,7 +2,7 @@
 
 ## 工作流
 
-从技能目录运行，使用 Python 3.9+。自驾或海拔图的绘制和复验另需 Pillow 10+ 与本机中文字体。优先复用已有环境，缺依赖时在任务目录建立虚拟环境并安装 Pillow。全程使用同一解释器和字体。若制图测试找不到系统中文字体，先把环境变量 GUIDE_FONT 指向本机中文字体的绝对路径，并将同一路径填入 guide.chart_font。所有任务数据和导出文件放在本次工作目录。`M` 为扩展底稿，`A` 为本地素材目录，`O` 为尚不存在的输出目录。运行时替换为实际路径。
+从技能目录运行，使用 Python 3.9+。回归、地图截图校验和制图需 Pillow 10+，制图另需本机中文字体。先读[地图、改线与实测字段](route-checks.md)。优先复用已有环境，缺依赖时在任务目录建立虚拟环境并安装 Pillow。全程使用同一解释器和字体。若制图测试找不到系统中文字体，先把环境变量 GUIDE_FONT 指向本机中文字体的绝对路径，并将同一路径填入 guide.chart_font。所有任务数据和导出文件放在本次工作目录。`M` 为扩展底稿，`A` 为本地素材目录，`O` 为尚不存在的输出目录。运行时替换为实际路径。
 
 ```sh
 M=/任务目录/trip.json
@@ -16,9 +16,9 @@ python3 -B scripts/guide.py check "$M" "$O" --root "$A"
 
 - [g318.json](../assets/g318.json) 定义版本、四个页签及章节顺序、两组四栏、景点宽度、地图高度和 14 类表格。见 [版式细则](notion-layout.md)。[组件库](../scripts/components.py) 实现图文、日期、标题、折叠、卡片、表格、地图和待办。[组装器](../scripts/build_guide.py) 按行程天数、景点与路段实例化，不复制过往页面内容。
 - `build` 先运行 [数据审计](manifest.md) 和 [结构审计](../scripts/audit_layout.py)，生成 `layout.json`、`guide.html` 和全为 pending 的 `ui-checks.json` 及各交付目标的 `*-review.template.json`，写后重新读取校验。禁止覆盖已有目录。换版使用新目录。
-- `layout.json` 是区块层级和样式的计划，不能直接作为 Notion 写入请求。`guide.html` 内嵌图片，地图和外跳需联网。`check` 会从原始底稿与素材重新生成并比对全部生成文件。任何人修改成品都需回到相应数据更新后再生成。实际核验记录另存，禁止改写原始清单。
+- `layout.json` 是区块层级和样式的计划，不能直接作为 Notion 写入请求。`guide.html` 内嵌图片，默认展开在线地图，交互和外跳需联网。正式构建生成 navigation.csv，HTML 或附离线包另生成 offline.html、photos.csv 和 offline.zip。`check` 会从原始底稿与素材重新生成并比对全部生成文件。任何人修改成品都需回到相应数据更新后再生成。实际核验记录另存，禁止改写原始清单。
 - 返回 0 表示当前阶段通过，仍需查看 warnings。1 表示数据、输出或回读不符。2 表示输入、结构或文件操作失败。检查路径使用从 0 开始的下标。失败后定位第一处差异，修复、重建、复验。不得通过删检查、伪造状态或自动更新样例基线消除失败。
-- build 允许图片内容待核验。正式 check 要求每张景点照片实际看图后 visual_verified 为 true，尚未上传时 display_verified 可保持 false。成品实际加载后更新对应目标的 display_verified。HTML 阶段检查运行 `python3 -B scripts/guide.py check "$M" "$O" --root "$A" --final`，并按清单实测。不同目标分别记录显示结果。全程禁止代替用户下单、提交预约或改动未经授权的页面。
+- build 允许景点实景待核验，导航截图必须看图后再构建。正式 check 要求每张景点照片实际看图后 visual_verified 为 true，尚未上传时 display_verified 可保持 false。成品实际加载后更新对应目标的 display_verified。HTML 阶段检查运行 `python3 -B scripts/guide.py check "$M" "$O" --root "$A" --final`，并按清单实测。不同目标分别记录显示结果。全程禁止代替用户下单、提交预约或改动未经授权的页面。
 
 ## 科普复核
 
@@ -82,9 +82,9 @@ python3 -B scripts/guide.py check "$M" "$O" --root "$A"
 
 [charts.py](../scripts/charts.py) 只写新 PNG，禁止覆盖已有素材。换图用新路径。图片未变时直接复验。build、check、verify、accept 用相同数据重绘并逐字节比对，旧图、手改图和互换图片都不能通过。仅虚构 --demo 免制图。下列路径以素材目录为基准，guide.chart_font 是字体绝对路径。字体须支持中文、图例符号和数字。
 
-1. 自驾或任一天有 driving_hours_range，含飞机转租车，按样例填 guide.route_map。style 固定 geographic。base 用已核实且可使用的无旋转、正北朝上的本地地形或地理底图，credit 写真实署名，projection 为 mercator 或 linear，bounds 为西、南、东、北经纬度，points 对应各地名的 [经度,纬度]。点与底图坐标系须一致。选择能看清山脊、水系和停留点的范围。逐日默认用 route 顺序，可用 map_route 显式列本段图上节点，跳过远程航班，仅保留地面主线，包含当晚夜宿点。使用 map_route 时必须按 route 顺序保留所有 points 中的地点。不同写法用 route_map.aliases 将日程原名映射为图上地名，例如 `{"古城南门":"古城"}`。逐日核对地图和驾驶路段的起点、途经点与终点。转场写 map_focus 短语，备选 label 另列。可用 offsets 指定地名到文字的 [横,纵] 像素偏移。看图核对指向、折返、地点归属、连住、日期与转场，图例和署名不可被遮挡。重合时调整偏移、底图裁幅、短标签或改进绘制后重测。无自驾时单独提供合适的地理图。
+1. 自驾、包车、多城公路旅行或任一天有 driving_hours_range，含飞机转租车，按样例填 guide.route_map。style 固定 geographic。base 用已核实且可使用的无旋转、正北朝上的本地地形或地理底图，credit 写真实署名，projection 为 mercator 或 linear，bounds 为西、南、东、北经纬度，points 对应各地名的 [经度,纬度]。点与底图坐标系须一致。选择能看清山脊、水系和停留点的范围。逐日默认用 route 顺序，可用 map_route 显式列本段图上节点，跳过远程航班，仅保留地面主线，包含当晚夜宿点。使用 map_route 时必须按 route 顺序保留所有 points 中的地点。不同写法用 route_map.aliases 将日程原名映射为图上地名，例如 `{"古城南门":"古城"}`。逐日核对地图和驾驶路段的起点、途经点与终点。转场写 map_focus 短语，备选 label 另列。可用 offsets 指定地名到文字的 [横,纵] 像素偏移。看图核对指向、折返、地点归属、连住、日期与转场，图例和署名不可被遮挡。重合时调整偏移、底图裁幅、短标签或改进绘制后重测。无公路行程时单独提供合适的地理图。
 2. 全程模式每一天填 high_point、high_m、high_source，每个实际夜晚还填 overnight、overnight_m、overnight_source。海拔为米制数值，来源写可追溯的测点、资料链接或研究记录编号及估算依据。例 `{"high_point":"山口隧道北口","high_m":3210,"high_source":"测点记录 A","overnight":"山下镇","overnight_m":2140,"overnight_source":"测点记录 B"}`，示例数值不可照搬。最高点至少涵盖当天起点及夜宿地。按实际通行道路、隧道、步道和机场地面核查，排除仅远眺的山峰、已绕开的老垭口、未选支线与飞机巡航高度。未确认的精确值可用有据约值，缺依据时继续查证。备选单独说明，改为主线后重算。住宿按地点或酒店区域，连住逐晚列，末日保留最高点并省略夜宿字段。N 天应有 N 个最高点、N−1 个夜宿点，逐日对照图、原生表与 DAY。高程与累计爬升分开。
-3. 局部日按相同口径核对最高点、夜宿地和依据，保留对应日期的驾驶或接驳信息。自驾图和海拔图以外的素材由助手另行准备，仍须在实际目标逐项验收。
+3. 局部日按相同口径核对最高点、夜宿地和依据，保留对应日期的驾驶或接驳信息。公路总览图和高程或强度图以外的素材由助手另行准备，仍须在实际目标逐项验收。
 
 ## Notion 发布后验收
 
@@ -103,7 +103,7 @@ python3 -B scripts/guide.py check "$M" "$O" --root "$A"
 }
 ```
 
-4. page.version 是规范版本。其余 page 字段来自实际页面。按 layout 同名字段归一化真实树，去掉生成器内部的 component，不带编辑时间等平台元数据。image.asset 和 cover 使用实际附件引用。支持 `attachment:` 或已确认为平台原生文件的 `notion-file:` 加稳定标识。不能把外链改名前缀蒙混。若当前授权工具能导出兼容 blocks-v3 的完整子树，在 page 中省略 children，顶层增加 blocks 数组，每项含 blockId 和 blockSubtree.block 字典，字典值含 value。[适配器](../scripts/notion_snapshot.py) 只解析本地提供的这一子集。未知格式、缺少字段或当前平台不支持时，继续通过授权界面确认并记录缺口，不推测属性。
+4. [直连 Markdown 回读](route-checks.md#notion-直连与实测)用 `fetch` 和 `measurements` 替代 `page`。如使用原生树，page.version 是规范版本。其余 page 字段来自实际页面。按 layout 同名字段归一化真实树，去掉生成器内部的 component，不带编辑时间等平台元数据。image.asset 和 cover 使用实际附件引用。支持 `attachment:` 或已确认为平台原生文件的 `notion-file:` 加稳定标识。不能把外链改名前缀蒙混。若当前授权工具能导出兼容 blocks-v3 的完整子树，在 page 中省略 children，顶层增加 blocks 数组，每项含 blockId 和 blockSubtree.block 字典，字典值含 value。[适配器](../scripts/notion_snapshot.py) 只解析本地提供的这一子集。未知格式、缺少字段或当前平台不支持时，继续通过授权界面确认并记录缺口，不推测属性。
 5. 运行下列命令。target 取自原授权目标，不能从回读文件反推。verify 执行严格数据审计，核对附件映射、实际树与逐项记录。它不联网、不获取页面也不鉴别记录来源。缺失回读时只报告已验收范围。按页面差异最小修订，重新独立采集并验证。
 
 ```sh
@@ -119,7 +119,7 @@ python3 -B scripts/guide.py verify "$M" /任务目录/snapshot.json --root "$A" 
 python3 -B scripts/guide.py accept "$M" "$O" --root "$A" --target "$TARGET" --snapshot /任务目录/snapshot.json
 # 只交付 HTML
 python3 -B scripts/guide.py accept "$M" "$O" --root "$A" --html-review /任务目录/html-review.json
-# 同时交付两个目标
+# 同时交付两个目标，或 Notion 另附离线包
 python3 -B scripts/guide.py accept "$M" "$O" --root "$A" --target "$TARGET" --snapshot /任务目录/snapshot.json --html-review /任务目录/html-review.json
 ```
 

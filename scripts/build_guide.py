@@ -2,11 +2,12 @@
 """Generate and check a G318 layout from an extended travel manifest."""
 import datetime as dt
 from charts import validate
+from contingencies import review, photo_context
 from urllib.parse import urlsplit, parse_qs
 from decimal import Decimal
 
 from components import (SPEC, block, callout, cards, checklist, date, fold, chapter,
-                        heading, image, knowledge, label, map_group, need, sight, span, string,
+                        heading, image, knowledge, rich, label, map_group, need, sight, span, string,
                         table, tabs, text, web)
 
 
@@ -142,12 +143,18 @@ def route_tab(data, days, decision):
             tag = d['altitude']
             rows.append(text([span(tag['type'],bold=True),'　',tag['note']],component='altitude_note'))
         rows += [table('timeline',d['timeline']),label('备选安排',d['fallback'],'orange')]
+        for case in data.get('scenarios',[]):
+            for step in case['steps']:
+                if step['date']==d['date']:
+                    rows[-1]['text'].extend(rich('\n'+case['name']+'（'+case['trigger']+'）'+'　'+step['from']+
+                                                 ' → '+step['to']+'　'+'、'.join(step['legs'])+'　'+step['plan']+
+                                                 '。详见「备选交通」或「备选道路」。'))
         out.append(fold([span(f'DAY {i:02d}',color='teal',bold=True),'　'+d['route']+'　',
                          date(d['date'])], rows, 3))
     return out
 
 
-def cost_tab(data, days):
+def cost_tab(data, days, cases):
     trip, cfg = data['trip'], data['stay']
     unit = '元' if trip['currency']=='CNY' else ' '+string(trip['currency'])
     money = lambda n: fmt(n)+unit
@@ -208,10 +215,20 @@ def cost_tab(data, days):
     need(cfg['meals'], '缺少沿途餐饮')
     out.extend([chapter(1,2),text(cfg['food_budget'])])
     out.extend(block('bulleted_list',[span(place,bold=True),'　',meal]) for place,meal in cfg['meals'])
-    return out+[chapter(1,3,suffix=' · 预计花费 '+money(base)),
+    out += [chapter(1,3,suffix=' · 预计花费 '+money(base)),
                 table('budget',rows,highlights={len(rows)-2:'blue',len(rows):'teal'},
                       replace={1:'两人金额' if travelers==2 else f'{travelers}人金额'}),
                 label('含机动款约 '+money(total),cfg['exclusions'])]
+    for case,_,cost in cases:
+        lines = [text(case['trigger']+'。'+case['orders'])]
+        for key,title in [('extra','另付'),('refund','退款或省下'),('lost','原预算内损失，不重复加收')]:
+            detail = '、'.join(k+' '+money(v) for k,v in case['costs'][key].items())
+            lines.append(label(title,detail or '无'))
+        left = cost['left']
+        lines.append(label('预计支出 '+money(cost['total']),
+                     '剩余 '+money(left) if left>=0 else '超出 '+money(-left)+'。'+case['overrun_action']))
+        out.append(fold('费用试算 · '+case['name'],lines))
+    return out
 
 
 def transport_tab(cfg, trip):
@@ -228,7 +245,7 @@ def transport_tab(cfg, trip):
     return out
 
 
-def book_tab(cfg, days, alternatives):
+def book_tab(cfg, days, alternatives, cases):
     dt.date.fromisoformat(cfg['queried'])
     main = [l for d in days for l in d['legs']]
     legs = main+[l for d in alternatives for l in d['legs']]
@@ -254,6 +271,21 @@ def book_tab(cfg, days, alternatives):
     out.append(chapter(3,3,None if driving else '备选交通'))
     out.extend(label(a['label'],a['note']) for a in alternatives)
     need(len(cfg['emergency'])>=2, '应急表需要停止和求助条件')
+    for case,resume,cost in cases:
+        if not case['steps']:
+            continue
+        lines = [text(case['trigger']),label('取消或替换',case['cancel'])]
+        for step in case['steps']:
+            route = ' → '.join(step['legs']) or step.get('connection','原地停留')
+            info = step['date']+'　'+step['from']+' → '+step['to']
+            plan = route+'。'+step['plan']
+            if step.get('replay'):
+                plan += '。仅复用 '+step['replay']['date']+' 的 '+step['replay']['window']+' 游览时段，不再顺延。'
+            if step['overnight']:
+                plan += '　住 '+step['overnight']
+            lines.append(label(info,plan))
+        lines += [label('恢复主线',resume),label('退改',case['orders']),label('返程',case['return_check'])]
+        out.append(fold('改线 · '+case['name'],lines))
     out += [text(cfg['alternative_note']),chapter(3,4,cfg.get('risk')),text(cfg['priority']),
             callout('⚠️','orange',text(cfg['warning'])),
             table('emergency',cfg['emergency'],highlights={1:'orange',2:'red'}), chapter(3,5)]
@@ -265,14 +297,16 @@ def book_tab(cfg, days, alternatives):
 
 def build(data):
     decision = validate(data)
+    photo_context(data)
     days, alternatives = prepare(data)
     trip, cfg, transport = data['trip'],data['guide'],data['transport']
     need(len(cfg['metrics']) == 3, '需要三项交通与强度指标')
     top = [text([span(cfg['theme']+'　 /　 '+cfg['route'],bold=True),'　　 ',
                  date(trip['start_date'],trip['end_date'])],color='teal'),
            cards('summary',[(f'{len(days)} 天',cfg['nights']),*cfg['metrics']]),text(cfg['intro'])]
-    groups = [route_tab(data,days,decision),cost_tab(data,days),transport_tab(transport,trip),
-              book_tab(data['book'],days,alternatives)]
+    cases = review(data)
+    groups = [route_tab(data,days,decision),cost_tab(data,days,cases),transport_tab(transport,trip),
+              book_tab(data['book'],days,alternatives,cases)]
     labels = [x[:2] for x in SPEC['tabs']]
     labels[2] = [transport.get('icon',labels[2][0]),transport.get('tab',labels[2][1])]
     top.append(tabs([(string(icon),string(name),body) for (icon,name),body in zip(labels,groups)]))

@@ -37,7 +37,7 @@ def rich(parts):
     return ''.join(result)
 
 
-def render(page, root, demo=False):
+def render(page, root, demo=False, offline=False):
     counter = 0
 
     def pic(asset, caption):
@@ -46,7 +46,19 @@ def render(page, root, demo=False):
         return '<img alt="'+escape(caption)+'" src="'+media(root,asset)+'">'
 
     def children(node):
-        return ''.join(draw(child) for child in node.get('children',[]))
+        parts = node.get('children',[])
+        output = []
+        for i,child in enumerate(parts):
+            if child.get('component')=='map_backup':
+                if not offline:
+                    output.append(draw(child))
+            elif child['type']=='embed' and offline:
+                need(i+2<len(parts) and parts[i+2].get('component')=='map_backup',
+                     '离线版缺少真实地图截图')
+                output.append(draw(parts[i+2]['children'][0]))
+            else:
+                output.append(draw(child))
+        return ''.join(output)
 
     def draw(node):
         nonlocal counter
@@ -78,20 +90,23 @@ def render(page, root, demo=False):
             return f'<div class="scroll"><table style="min-width:{sum(node["widths"])}px"><colgroup>'+cols+'</colgroup>'+''.join(
                 row(row_data,i==0) for i,row_data in enumerate(kids))+'</table></div>'
         if k == 'image':
-            return '<figure>'+pic(node['asset'],node['caption'])+'<figcaption>'+escape(node['caption'])+'</figcaption></figure>'
+            attr = ' class="route-capture"' if node.get('component')=='route_capture' else ''
+            note = '　·　打开导航需联网' if attr else ''
+            return '<figure'+attr+'>'+pic(node['asset'],node['caption'])+'<figcaption>'+escape(node['caption'])+note+'</figcaption></figure>'
         if k == 'embed':
             cap = escape(node['caption'])
             frame = ('<div class="placeholder">交互地图示例 · 未联网</div>' if demo else
                      f'<iframe loading="lazy" referrerpolicy="no-referrer" title="{cap}" height="{node["height"]}" '
                      f'src="{escape(web(node["url"]))}"></iframe>')
-            return '<figure>'+frame+'<figcaption>'+cap+'</figcaption></figure>'
+            return '<figure class="live-map">'+frame+'<figcaption>'+cap+'</figcaption></figure>'
         if k == 'to_do':
             return '<label><input type="checkbox"'+(' checked' if node['checked'] else '')+'><span>'+title+'</span></label>'
         if k == 'divider':
             return '<hr>'
         tag = {'sub_header':'h2','sub_sub_header':'h3','text':'p','toggle':'span','bulleted_list':'li'}[k]
         if node.get('collapsible'):
-            return '<details><summary'+cls+'><'+tag+'>'+title+'</'+tag+'></summary>'+children(node)+'</details>'
+            attr = ' class="map-backup"' if node.get('component')=='map_backup' else ''
+            return '<details'+attr+'><summary'+cls+'><'+tag+'>'+title+'</'+tag+'></summary>'+children(node)+'</details>'
         return '<'+tag+cls+'>'+title+'</'+tag+'>'
 
     def row(node, header):

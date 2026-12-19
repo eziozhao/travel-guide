@@ -22,3 +22,4 @@ details{padding:.45em 0 .45em 1.3em}summary{margin-left:-1.3em;cursor:pointer}su
 label{display:block;width:fit-content;cursor:pointer;padding:.25em 0}input{accent-color:#157359;margin-right:.65em}input:checked+span{text-decoration:line-through;color:#727872}
 @media(max-width:760px){.grid{grid-template-columns:1fr!important;gap:.65em}body{font-size:15px}h2{font-size:1.32em}}
 @media print{[role=tabpanel][hidden]{display:block!important}button,iframe{display:none}.scroll{overflow:visible}table{min-width:0!important;font-size:10pt}col{width:auto!important}figure,tr{break-inside:avoid}}
+.route-capture img{width:100%;height:auto}.live-map[hidden]{display:none}

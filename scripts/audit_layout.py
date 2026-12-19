@@ -4,6 +4,7 @@ import re
 from components import SPEC, need, string, rich
 from elevation import assess
 from notion_snapshot import extract, merged
+from notion_markdown import extract_fetch
 
 
 def walk(node):
@@ -105,7 +106,7 @@ def inspect(plan, data):
         knowledge(story)
     nodes = list(walk(plan))
     need(all('color' not in n for n in nodes if n is not top[0]),'禁止整块颜色覆盖正文')
-    photos = [n['asset'] for n in nodes if n['type']=='image']
+    photos = [n['asset'] for n in nodes if n['type']=='image' and n.get('component')!='route_capture']
     paths = ['route_map','profile'] if has_chart else ['route_map']
     need(photos==[data['guide'][k]['path'] for k in paths]+
          [p['path'] for a in sights for p in a['images']], '图片与底稿顺序不符')
@@ -171,9 +172,24 @@ def inspect(plan, data):
         need((body[-1]['type']=='tab')==multi,'路段页签层级错误')
         chunks = [x['children'] for x in body[-1]['children']] if multi else [body[2:]] if src['legs'] else []
         need(len(chunks)==len(src['legs']),'地图数量不符')
-        for (frame,link),leg in zip(chunks,src['legs']):
-            need(frame['type']=='embed' and frame['height']==SPEC['map_height'] and
-                 frame['url']==link['text'][0]['link']==leg['url'],'地图或直达链接错误')
+        for chunk,leg in zip(chunks,src['legs']):
+            frame,link = chunk[:2]
+            need(link['type']=='text' and link['text'][0]['link']==leg['url'],'直达路线错误')
+            if leg.get('blocked'):
+                need(len(chunk)==3 and chunk[2]['type']=='text' and leg['blocked'] in plain(chunk[2]['text']),
+                     '地图受限说明缺失')
+                photo = frame
+            else:
+                need(frame['type']=='embed' and frame['height']==SPEC['map_height'] and
+                     frame['url']==leg['url'],'在线地图应直接显示且与导航同向')
+                need(len(chunk)==(3 if leg.get('screenshot') else 2),'地图备用区结构错误')
+                if leg.get('screenshot'):
+                    need(chunk[2]['type']=='toggle' and len(chunk[2]['children'])==1,'备用截图须收起')
+                    photo = chunk[2]['children'][0]
+            if leg.get('screenshot') or leg.get('blocked'):
+                shot = leg['screenshot']
+                need(photo.get('component')=='route_capture' and photo['type']=='image' and
+                     photo['asset']==shot['path'] and shot['credit'] in photo['caption'],'缺少对应地图截图或署名')
             urls.append(leg['url'])
     if urls:
         need([(plain(r['cells'][0]),r['cells'][-1][0]['link']) for r in table('log')]==
@@ -182,7 +198,7 @@ def inspect(plan, data):
     need([n['checked'] for n in nodes if n['type']=='to_do']==[
         item.get('checked',False) if isinstance(item,dict) else False for item in tasks], '待办状态不符')
     return dict(tabs=sum(n['type']=='tab' for n in nodes),folds=sum(bool(n.get('collapsible')) for n in nodes),
-                tables=len(tables),images=len(photos),maps=len(urls),tasks=len(tasks))
+                tables=len(tables),images=sum(n['type']=='image' for n in nodes),maps=len(urls),tasks=len(tasks))
 
 
 def diff(expected, actual, path='page'):
@@ -256,12 +272,14 @@ def ui_items(plan, html=False):
         if node.get('collapsible'):
             targets.append('展开并收起 '+plain(node['text']))
         if node['type']=='embed':
-            targets.append(('离线路线链接与联网提示 ' if html else '地图与外跳 ')+node['caption'])
+            targets.append(('联网地图与外跳、离线截图及提示 ' if html else '地图与外跳 ')+node['caption'])
         if node['type']=='image':
             targets.append('加载 '+node['caption'])
+            if node.get('component')=='route_capture':
+                targets.append('人工核实截图底图、地名道路、两端和完整行驶路线、署名与外跳方向 '+node['caption'])
         if node['type']=='column_list' and len(node['children'])==2:
             title = next(n for n in walk(node) if n['type']=='sub_sub_header')
-            targets.append('单景点一图一文、交替、窄屏归属、双折叠及正文色 '+plain(title['text']))
+            targets.append('单景点实景季节与时段、一图一文、交替、窄屏归属、双折叠及正文色 '+plain(title['text']))
             story = next(n for n in walk(node) if n['type']=='toggle' and
                          n['text'][0].get('color')=='blue')
             targets.append('科普复核 · 回答题目、核实两条当地知识、讲清历史或成因、分离实用提醒 · '
@@ -292,6 +310,8 @@ def ui_items(plan, html=False):
         targets.append('移动强度确有比较价值，逐日数值、单位与时间表一致' if movement else
                        '无需移动强度图，路线页 01–04 连号，无空章、占位或多余附件')
     targets.extend(['封面加载','清单勾选与还原','窄屏布局','刷新并还原首屏'])
+    if html:
+        targets.append('断网打开 offline.zip 内的 offline.html，逐段核实截图、时间里程与导航清单')
     return [f'{i:03d} {name}' for i,name in enumerate(targets,1)]
 
 
@@ -310,9 +330,13 @@ def published(plan, snapshot, target):
         node.pop('component',None)
         if node['type']=='image':
             node['asset'] = bindings[node['asset']]
-    actual = snapshot['page']
-    if 'blocks' in snapshot:
-        actual = extract(actual,snapshot['blocks'])
+    if 'fetch' in snapshot:
+        need('blocks' not in snapshot and 'page' not in snapshot,'请只选一种回读方式')
+        actual = extract_fetch(snapshot['fetch'],snapshot.get('measurements',{}),target)
+    else:
+        actual = snapshot['page']
+        if 'blocks' in snapshot:
+            actual = extract(actual,snapshot['blocks'])
     errors = list(diff(merged(want),merged(actual)))
     return errors+review_errors(plan,snapshot)
 
@@ -320,7 +344,8 @@ def published(plan, snapshot, target):
 def review_errors(plan,record,html=False):
     results = record['observations']
     expected = ui_items(plan,html)
-    errors = ['实测未通过 '+key for key in expected if results.get(key)!='pass']
+    errors = [('尚未实测 ' if results.get(key) in (None,'pending') else '实测未通过 ')+key
+              for key in expected if results.get(key)!='pass']
     if set(results)-set(expected):
         errors.append('实测记录含额外或过期项目')
     return errors

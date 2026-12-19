@@ -25,3 +25,16 @@ window.addEventListener('beforeprint', () => {
   closed.forEach(d => d.open = true);
 });
 window.addEventListener('afterprint', () => closed.forEach(d => d.open = false));
+
+// A cross-origin iframe load event does not establish that a route was rendered.
+function displayMapMode() {
+  for (const shot of document.querySelectorAll('details.map-backup')) {
+    const frame = shot.previousElementSibling?.previousElementSibling;
+    if (!frame?.classList.contains('live-map')) continue;
+    frame.hidden = !navigator.onLine;
+    shot.open = !navigator.onLine;
+  }
+}
+displayMapMode();
+window.addEventListener('offline', displayMapMode);
+window.addEventListener('online', displayMapMode);
