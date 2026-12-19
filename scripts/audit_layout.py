@@ -1,0 +1,283 @@
+"""Independent G318 invariants, structural diff and post-publication evidence checks."""
+from copy import deepcopy
+from components import SPEC, need, string, rich
+from elevation import assess
+from notion_snapshot import extract, merged
+
+
+def walk(node):
+    if 'type' in node:
+        yield node
+    for child in node.get('children', []):
+        yield from walk(child)
+
+
+def plain(spans):
+    return ''.join(s['text'] for s in spans)
+
+
+def inspect(plan, data):
+    """Check the produced tree against invariants independent of the builder."""
+    decision = assess(data)
+    full = decision.scope=='全程'
+    has_chart = decision.kind!='省略'
+    top = plan['children']
+    need(plan['version']==SPEC['version'] and plan['full_width'] is True, '页面版本或全宽错误')
+    need([n['type'] for n in top]==['text','column_list','text','tab'], '首屏结构错误')
+    need(top[0].get('color')=='teal' and top[0]['text'][-1]['date']==data['trip']['start_date'],
+         '首行颜色或原生日期错误')
+    groups = top[3]['children']
+    need(len(groups)==4, '主页签应为四个')
+    route, cost, transport, book = [g['children'] for g in groups]
+    for i,(tab,(icon,name,sections)) in enumerate(zip(groups,SPEC['tabs'])):
+        if i==2:
+            name = data['transport'].get('tab',name)
+            icon = data['transport'].get('icon',icon)
+        need(tab['type']=='text' and tab['icon']==icon and plain(tab['text'])==name, '主页签顺序或图标不符')
+        heads = [n for n in tab['children'] if n['type']=='sub_header' and not n.get('collapsible')]
+        if i==0:
+            sections = [v.format(count=len(data['attractions'])) for v in sections]
+            if not has_chart:
+                del sections[1]
+            elif not full:
+                sections[1] = '每日移动强度'
+            need([plain(h['text'][1:]) for h in heads]==['　'+s for s in sections],
+                 '路线章节缺失、多余或错序')
+            if has_chart:
+                chart = route[route.index(heads[1])+1]
+                need(chart['type']=='image' and chart['caption']==data['guide']['profile']['caption'],
+                     '附图位置或说明不符')
+        need(len(heads)==len(sections), name+' 章节数量不符')
+        for j,h in enumerate(heads,1):
+            need(h['text'][0]=={'text':f'{j:02d}','color':'teal'} and h['text'][1]['text'].startswith('　')
+                 and 'color' not in h and all('color' not in s for s in h['text'][1:]),
+                 name+' 章节编号或颜色不符')
+    for key,node in [('summary',top[1]),('cost',cost[0])]:
+        cols = node['children']
+        need(node['type']=='column_list' and len(cols)==4,key+' 摘要应为四栏')
+        for col,(icon,bg) in zip(cols,SPEC['cards'][key]):
+            card, = col['children']
+            need(col['type']=='column' and col['ratio']==.25 and card['type']=='callout' and
+                 card['background']==bg and card['icon']==icon, key+' 卡片位置或配色不符')
+    days, sights = data['days'], data['attractions']
+    def dark(node):
+        return 'color' not in node and all('color' not in s for s in node.get('text',[]))
+    def knowledge(node):
+        sections = node['children']
+        need('color' not in node and [s.get('color') for s in node['text']]==['blue']
+             and len(sections) in (4,6) and all(
+                 'color' not in part and (dark(part) if j%2 else
+                   all(s.get('color')=='blue' and s.get('bold') for s in part['text']))
+                 for j,part in enumerate(sections)), '科普标题蓝色，正文必须默认色')
+    need(dark(top[2]),'导语正文必须默认色')
+    knowledge(next(n for n in route if n['type']=='toggle'))
+    pairs = [n for n in route if n['type']=='column_list']
+    need(len(pairs)==len(sights),'每个景点须独占一组图文双栏')
+    for i,a in enumerate(sights):
+        cols = pairs[i]['children']
+        need(len(cols)==2 and all(c['type']=='column' and 'color' not in c for c in cols)
+             and 'color' not in pairs[i],a['name']+' 栏位或继承色错误')
+        picture, copy = cols[::(-1 if i%2 else 1)]
+        images = picture['children']
+        need([n['type'] for n in images]==(['image','toggle'] if len(a['images'])>1 else ['image'])
+             and (len(images)==1 or all(n['type']=='image' for n in images[1]['children']))
+             and not any(n['type'] in ('image','column_list') for n in walk(copy))
+             and [picture['ratio'],copy['ratio']]==SPEC['photo_columns'] and
+             picture['children'][0]['asset']==a['images'][0]['path'],a['name']+' 主图或左右顺序错误')
+        body = copy['children']
+        need([n['type'] for n in body]==['sub_sub_header','text','text','text','toggle','toggle']
+             and all(n.get('collapsible') for n in body[-2:]) and all(dark(n) for n in walk(body[-1]))
+             and len(body[-1]['children'])==1+sum(bool(a.get(k)) for k in ('entry','fees')), a['name']+' 文字栏双折叠错误')
+        title,when,summary,spot,story,_ = body
+        role = 'teal' if a['role'] in ('main','optional') else 'orange'
+        need(title['text'][0]['text']==f'{i+1:02d}' and a['name'] in plain(title['text'])
+             and all('color' not in n for n in body)
+             and [s.get('color') for s in title['text']]==['teal',None]
+             and [s.get('color') for s in when['text']]==[role,None,'gray']
+             and when['text'][0].get('bold') and dark(summary)
+             and spot['text'][0]==dict(text='拍摄建议',bold=True,color='teal')
+             and all('color' not in s for s in spot['text'][1:]), a['name']+' 正文、编号或标签配色错误')
+        extra = decision.sight_notes.get(a['id'],[])
+        need(plain(summary['text'])==plain(rich(a['summary']))+''.join('\n'+v for v in extra)
+             and bool(extra)==(summary.get('component')=='sight_altitude'),
+             a['name']+' 局部海拔提示、日期或景点归属错误')
+        knowledge(story)
+    nodes = list(walk(plan))
+    need(all('color' not in n for n in nodes if n is not top[0]),'禁止整块颜色覆盖正文')
+    photos = [n['asset'] for n in nodes if n['type']=='image']
+    paths = ['route_map','profile'] if has_chart else ['route_map']
+    need(photos==[data['guide'][k]['path'] for k in paths]+
+         [p['path'] for a in sights for p in a['images']], '图片与底稿顺序不符')
+    tables = [n for n in nodes if n['type']=='table']
+    for t in tables:
+        key = t['component']
+        bg,widths,titles = SPEC['tables'][key]
+        need(t['header'] and t['widths']==widths and t['children'][0].get('background')==bg
+             and all(len(r['cells'])==len(titles) for r in t['children']),key+' 表头、列宽或底色错误')
+    def table(key):
+        found = [t for t in tables if t['component']==key]
+        need(len(found)==1,key+' 表格缺失或重复')
+        return found[0]['children'][1:]
+    dates = [d['date'] for d in days]
+    for k in ('overview','timing'):
+        need([r['cells'][0][0]['date'] for r in table(k)]==dates,k+' 日期不一致')
+    if not full:
+        need(not any(t['component']=='altitudes' for t in tables),'局部或无海拔时不生成全程海拔表')
+    else:
+        heights = list(decision.rows.values())
+        need([r['cells'] for r in table('altitudes')]==[[rich(s) for s in row] for row in heights],
+             '逐日最高点与住宿海拔对照表不完整')
+    folds = [n for n in route if n['type']=='sub_sub_header' and n.get('collapsible')]
+    need(len(folds)==len(days),'DAY 数量不符')
+    for i,(fold,d) in enumerate(zip(folds,days),1):
+        rows = fold['children']
+        height = decision.rows.get(d['date'])
+        has_note = height and 'note' in d.get('altitude',{})
+        expected = ['metrics_alt'] if height else ['metrics'] if d['legs'] else []
+        if has_note:
+            expected.append('altitude_note')
+        need(fold['text'][0]=={'text':f'DAY {i:02d}','color':'teal','bold':True}
+             and fold['text'][-1]['date']==d['date'] and
+             [r.get('component',r['type']) for r in rows]==expected+['timeline','text']
+             and 'color' not in fold and all('color' not in s for s in fold['text'][1:])
+             and rows[-1]['text'][0]==dict(text='备选安排',bold=True,color='orange')
+             and all('color' not in s for s in rows[-1]['text'][1:]),d['date']+' DAY 折叠结构错误')
+        if has_note:
+            tag = d['altitude']
+            need(rows[1]['type']=='text' and dark(rows[1]) and
+                 plain(rows[1]['text'])==tag['type']+'　'+tag['note'],d['date']+' 海拔活动提示缺失或不符')
+        if height:
+            _,peak,high,place,night = height
+            header,values = rows[0]['children']
+            need([plain(c) for c in header['cells'][2:4]]==SPEC['tables']['metrics_alt'][2][2:4],
+                 d['date']+' 海拔表头错误')
+            cells = values['cells']
+            need([plain(c) for c in cells[2:4]]==[peak+' · '+high,place+' · '+night if night!='—' else place],
+                 d['date']+' DAY 最高点或夜宿海拔不符')
+    need([row.get('background') for row in table('budget')[-3:]]==['blue',None,'teal'],'预算合计强调错误')
+    for n in nodes:
+        if n['type']=='table' and n['component'] in ('quotes','checkin','log'):
+            owner = book if n['component']=='log' else cost
+            level = 'sub_header' if owner is book else 'sub_sub_header'
+            need(any(x['type']==level and x.get('collapsible') and n in x['children'] for x in owner),
+                 n['component']+' 表格折叠层级错误')
+    routes = days+data.get('alternatives',[])
+    need(book[2]['type']=='tab' and len(book[2]['children'])==len(routes),'日期及备选页签错误')
+    urls = []
+    for group,src in zip(book[2]['children'],routes):
+        body = group['children']
+        multi = len(src['legs'])>1
+        need((body[-1]['type']=='tab')==multi,'路段页签层级错误')
+        chunks = [x['children'] for x in body[-1]['children']] if multi else [body[2:]] if src['legs'] else []
+        need(len(chunks)==len(src['legs']),'地图数量不符')
+        for (frame,link),leg in zip(chunks,src['legs']):
+            need(frame['type']=='embed' and frame['height']==SPEC['map_height'] and
+                 frame['url']==link['text'][0]['link']==leg['url'],'地图或直达链接错误')
+            urls.append(leg['url'])
+    if urls:
+        need([(plain(r['cells'][0]),r['cells'][-1][0]['link']) for r in table('log')]==
+             [(f'N{i:02d}',u) for i,u in enumerate(urls,1)],'导航记录编号或链接不符')
+    tasks = [item for group in data['book']['packing'].values() for item in group]+data['book']['checks']
+    need([n['checked'] for n in nodes if n['type']=='to_do']==[
+        item.get('checked',False) if isinstance(item,dict) else False for item in tasks], '待办状态不符')
+    return dict(tabs=sum(n['type']=='tab' for n in nodes),folds=sum(bool(n.get('collapsible')) for n in nodes),
+                tables=len(tables),images=len(photos),maps=len(urls),tasks=len(tasks))
+
+
+def diff(expected, actual, path='page'):
+    """Report locations, never print private URLs or content."""
+    if isinstance(expected,dict) and isinstance(actual,dict):
+        for k in sorted(expected.keys() | actual.keys()):
+            field = path+'.'+k
+            if k not in actual:
+                yield field+' 缺失'
+            elif k not in expected:
+                yield field+' 多余'
+            else:
+                yield from diff(expected[k],actual[k],field)
+    elif isinstance(expected,list) and isinstance(actual,list):
+        if len(expected)!=len(actual):
+            yield f'{path} 数量应为 {len(expected)}，实际 {len(actual)}'
+        for i,(left,right) in enumerate(zip(expected,actual)):
+            yield from diff(left,right,f'{path}[{i}]')
+    elif type(expected)!=type(actual) or expected!=actual:
+        yield path+' 不一致'
+
+
+def ui_items(plan, html=False):
+    """Produce stable test names even for duplicate toggle titles."""
+    targets = []
+    nodes = list(walk(plan))
+    full = any(n.get('component')=='altitudes' for n in nodes)
+    local = not full and any(n.get('component')=='altitude_note' for n in nodes)
+    movement = any(n['type']=='sub_header' and plain(n['text'])=='02　每日移动强度' for n in nodes)
+    for node in nodes:
+        if node['type']=='tab':
+            targets.extend('切换 '+plain(t['text']) for t in node['children'])
+        if node.get('collapsible'):
+            targets.append('展开并收起 '+plain(node['text']))
+        if node['type']=='embed':
+            targets.append(('离线路线链接与联网提示 ' if html else '地图与外跳 ')+node['caption'])
+        if node['type']=='image':
+            targets.append('加载 '+node['caption'])
+        if node['type']=='column_list' and len(node['children'])==2:
+            title = next(n for n in walk(node) if n['type']=='sub_sub_header')
+            targets.append('单景点一图一文、交替、窄屏归属、双折叠及正文色 '+plain(title['text']))
+        if node.get('component')=='sight_altitude':
+            targets.append('核景点与局部海拔提示归属 '+node['text'][-1]['text'].strip())
+        if local and node['type']=='sub_sub_header' and node.get('collapsible'):
+            parts = node['children']
+            if parts[0].get('component')=='metrics_alt':
+                high,night = parts[0]['children'][1]['cells'][2:4]
+                targets.append('核局部 DAY、主线来源、夜宿与活动提示 '+' · '.join(
+                    [node['text'][-1]['date'],plain(high),plain(night),plain(parts[1]['text'])]))
+        if full and node.get('component')=='altitude_note':
+            targets.append('核全程海拔对应 DAY 活动提示 '+plain(node['text']))
+        if node.get('component')=='altitudes':
+            for row in node['children'][1:]:
+                targets.append('核主线地面最高点、夜宿来源、图表和 DAY '+' · '.join(
+                    plain(c) for c in row['cells']))
+    targets.extend(['首行、编号、DAY、角色和时间颜色，科普展开正文默认色',
+                    '路线图地理位置、指向、日期与住宿、备选区分，非流程图',
+                    '图表正常宽度及放大后地名、数值、单位与图例清楚，无重叠截字'])
+    targets.append('核对跨日比较价值、住宿与活动类型，排除单日落差误触发及缺数降级')
+    if full:
+        targets.append('双序列逐日齐全，连住不合并，返程仅地面最高点，无空缺或假零')
+    else:
+        targets.append('仅相关日期保留局部海拔，未生成全程图表' if local else
+                       '已核实全程无需海拔提示，无多余图表或海拔指标')
+        targets.append('移动强度确有比较价值，逐日数值、单位与时间表一致' if movement else
+                       '无需移动强度图，路线页 01–04 连号，无空章、占位或多余附件')
+    targets.extend(['封面加载','清单勾选与还原','窄屏布局','刷新并还原首屏'])
+    return [f'{i:03d} {name}' for i,name in enumerate(targets,1)]
+
+
+def published(plan, snapshot, target):
+    """Compare a normalized, observed Notion tree and the operator's separate evidence."""
+    want = deepcopy(plan)
+    need(snapshot['target']==string(target),'回读目标不符')
+    bindings = snapshot['attachments']
+    paths = [want['cover']]+[n['asset'] for n in walk(want) if n['type']=='image']
+    need(set(paths)==set(bindings),'附件映射不完整')
+    need(all(string(ref).startswith(('attachment:','notion-file:')) and ref.split(':',1)[1].strip()
+             and '://' not in ref for ref in bindings.values()),'需要原生附件标识')
+    need(len(set(bindings.values()))==len(bindings),'不同文件不能绑定同一附件')
+    want['cover'] = bindings[want['cover']]
+    for node in walk(want):
+        node.pop('component',None)
+        if node['type']=='image':
+            node['asset'] = bindings[node['asset']]
+    actual = snapshot['page']
+    if 'blocks' in snapshot:
+        actual = extract(actual,snapshot['blocks'])
+    errors = list(diff(merged(want),merged(actual)))
+    return errors+review_errors(plan,snapshot)
+
+
+def review_errors(plan,record,html=False):
+    results = record['observations']
+    expected = ui_items(plan,html)
+    errors = ['实测未通过 '+key for key in expected if results.get(key)!='pass']
+    if set(results)-set(expected):
+        errors.append('实测记录含额外或过期项目')
+    return errors

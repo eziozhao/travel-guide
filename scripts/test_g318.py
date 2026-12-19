@@ -1,0 +1,583 @@
+"""Offline contract tests. All verification data here is synthetic."""
+from copy import deepcopy
+import os
+from charts import charts
+from elevation import assess
+from audit_trip import audit
+from base64 import b64decode
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+from audit_layout import diff, inspect, published, ui_items, walk
+from build_guide import build
+from components import ASSETS, SPEC
+from guide import dump, read, evidence
+from notion_snapshot import extract, spans
+from render_html import media, render
+
+EXAMPLE = ASSETS/'g318-example.json'
+CLI = Path(__file__).with_name('guide.py')
+
+
+def mock_snapshot(page):
+    actual = deepcopy(page)
+    refs = {actual['cover']:'attachment:cover'}
+    actual['cover'] = refs[actual['cover']]
+    for node in walk(actual):
+        node.pop('component',None)
+        if node['type']=='image':
+            ref = refs.setdefault(node['asset'],'attachment:'+str(len(refs)))
+            node['asset'] = ref
+    return dict(target='unit-test',page=actual,attachments=refs,
+                observations={name:'pass' for name in ui_items(page)})
+
+
+class TestG318(unittest.TestCase):
+    def setUp(self):
+        self.data = read(EXAMPLE)
+        self.plan = build(self.data)
+
+    def test_golden(self):
+        self.assertEqual(hashlib.sha256(dump(self.plan).encode()).hexdigest(),
+                         'f0ebabb20e8de7e8c0ed82baf224555c8fb9dac6c61591db6bb105f04ef4d731')
+        self.assertEqual(inspect(self.plan,self.data),dict(tabs=3,folds=13,tables=15,images=4,maps=4,tasks=5))
+        self.assertEqual({n['component'] for n in walk(self.plan) if n['type']=='table'},set(SPEC['tables'])-{'metrics_alt','altitudes'})
+        self.assertEqual(len(ui_items(self.plan)),42)
+        self.assertTrue(any('跨日比较' in item for item in ui_items(self.plan)))
+
+    def test_template_invariants(self):
+        def table(nodes, name):
+            return next(n for n in nodes if n.get('component')==name)
+        for fault in ['tab','card','photo','toggle','day','width','color','record','map','todo','date']:
+            with self.subTest(fault=fault):
+                plan = deepcopy(self.plan)
+                nodes = list(walk(plan))
+                route = plan['children'][-1]['children'][0]['children']
+                pair = next(n for n in route if n['type']=='column_list')['children']
+                if fault=='tab': plan['children'][-1]['children'].reverse()
+                if fault=='card': plan['children'][1]['children'].reverse()
+                if fault=='photo': pair.reverse()
+                if fault=='toggle': pair[0]['children'].append(pair[1]['children'].pop())
+                if fault=='day': next(n for n in route if n.get('collapsible') and n['type']=='sub_sub_header')['collapsible']=False
+                if fault=='width': table(nodes,'hotels')['widths'][0]=1
+                if fault=='color': table(nodes,'timeline')['children'][0]['background']='blue'
+                if fault=='record': table(nodes,'log')['children'][1]['cells'][-1][0]['link']='bad'
+                if fault=='map': next(n for n in nodes if n['type']=='embed')['url']='bad'
+                if fault=='todo': next(n for n in nodes if n['type']=='to_do')['checked']=False
+                if fault=='date': table(nodes,'timing')['children'][1]['cells'][0][0]['date']='bad'
+                self.assertTrue(list(diff(self.plan,plan)))
+                with self.assertRaises(ValueError):
+                    inspect(plan,self.data)
+
+    def test_style_and_pairs(self):
+        for fault in ('twin','copy','blue','role','time','heading','photo','inherit'):
+            with self.subTest(fault=fault):
+                plan = deepcopy(self.plan)
+                route = plan['children'][3]['children'][0]['children']
+                first,second = [n['children'] for n in route if n['type']=='column_list']
+                body = first[1]['children']
+                if fault=='twin': first[1],second[1] = second[1],first[1]
+                if fault=='copy': body[2]['text'][0]['color']='gray'
+                if fault=='blue': body[-2]['children'][1]['text'][0]['color']='blue'
+                if fault=='role': body[1]['text'][0].pop('color')
+                if fault=='time': body[1]['text'][2].pop('color')
+                if fault=='heading': body[0]['text'][1]['color']='teal'
+                if fault=='photo': body[3]['text'][0].pop('color')
+                if fault=='inherit': body[-2]['color']='blue'
+                with self.assertRaises(ValueError):
+                    inspect(plan,self.data)
+
+    def mountain(self):
+        data = deepcopy(self.data)
+        data['guide']['profile'].update(kind='海拔',caption='主线双海拔',
+            comparison='影响跨日安排',reason='翻越山口后改住乙镇，次日从这里下山')
+        data['days'][0].update(high_point='山口',high_m=3200,high_source='路线测量',
+                               overnight_m=2100,overnight_source='住宿地测量')
+        data['days'][1].update(high_point='乙镇',high_m=2100,high_source='离开前地面测量',
+                               legs=[],connection='班车',movement='两小时')
+        data['days'][1].pop('driving_hours_range')
+        return data
+
+    def test_profile(self):
+        data = self.mountain()
+        plan = build(data)
+        self.assertEqual(inspect(plan,data)['tables'],16)
+        metrics = [t for t in walk(plan) if t.get('component')=='metrics_alt']
+        self.assertEqual(len(metrics),2)
+        self.assertEqual(dump(plan).count('预计驾驶／移动时间'),2)
+        self.assertIn('返程无住宿',dump(metrics[1]))
+        self.assertIn('2,100 米',dump(metrics[1]))
+        metrics[0]['children'][1]['cells'][2][0]['text']='错误值'
+        with self.assertRaises(ValueError):
+            inspect(plan,data)
+        for fault in ('map','coord','single','missing','fake','low','return','source','legacy','rest'):
+            with self.subTest(fault=fault):
+                d = deepcopy(data)
+                day,last = d['days']
+                if fault=='map': d['guide']['route_map']['style']='flow'
+                if fault=='coord': d['guide']['route_map']['points'].pop('北岸')
+                if fault=='single': d['guide']['profile']['kind']='移动强度'
+                if fault=='missing': day.pop('overnight_m')
+                if fault=='fake': last['overnight_m']=0
+                if fault=='low': day['high_m']=2000
+                if fault=='return': last['high_m']=0
+                if fault=='source': day['overnight_source']='待核'
+                if fault=='legacy': day['overnight_altitude']='3,000'
+                if fault=='rest': last.pop('high_m')
+                with self.assertRaises(ValueError):
+                    build(d)
+
+    def outing(self):
+        # Fictional altitudes. Day 1 returns to low lodging, day 2 is ordinary.
+        data = deepcopy(self.data)
+        data['guide']['profile'] = dict(comparison='无',reason='仅首日上山，下午下山住湖畔')
+        data['days'][0].update(high_point='山顶观景台', high_m=2710, high_source='景区记录',
+            overnight_m=380, overnight_source='镇区记录',
+            altitude=dict(type='短时观光',note='从北岸换乘，下午返回山下。',sight_id='lake'))
+        return data
+
+    def test_local_optional_chart_and_sight(self):
+        for movement in (False,True):
+            d = self.outing()
+            if movement:
+                d['guide']['profile'].update(kind='移动强度',path='walk.png',caption='每日步行公里对比',
+                                             reason='只有一天上山，两天步行距离差别大')
+            result = assess(d)
+            self.assertEqual((result.scope,result.kind),('局部','移动强度' if movement else '省略'))
+            plan = build(d)
+            self.assertEqual(inspect(plan,d)['images'],3+movement)
+            route = plan['children'][3]['children'][0]['children']
+            heads = [n for n in route if n['type']=='sub_header']
+            self.assertEqual(len(heads),4+movement)
+            self.assertEqual(heads[-1]['text'][0]['text'],'05' if movement else '04')
+            self.assertEqual(heads[1]['text'][1]['text'].strip(),'每日移动强度' if movement else '每日行程')
+            self.assertNotIn('altitudes',dump(plan))
+            ui = ui_items(plan)
+            self.assertTrue(any('局部 DAY' in t and '2,710' in t and '380' in t for t in ui))
+            self.assertEqual(sum('核景点与局部' in t for t in ui),1)
+            self.assertFalse(any('双序列' in t for t in ui))
+            html = render(plan,ASSETS,True)
+            self.assertEqual(html.count('山顶观景台'),2)
+            self.assertEqual(html.count('从北岸换乘'),2)
+            self.assertEqual(html.count('当日最高点'),2)
+            snapshot = mock_snapshot(plan)
+            self.assertFalse(published(plan,snapshot,'unit-test'))
+            key = next(k for k in snapshot['observations'] if '局部 DAY' in k)
+            snapshot['observations'].pop(key)
+            self.assertTrue(published(plan,snapshot,'unit-test'))
+
+    def test_local_fail_closed(self):
+        for key in ['high_point','high_m','high_source','overnight_m','overnight_source','altitude',
+                    'note','type','sight_id','day_dates','backup','known','wrong_chart','reason','comparison']:
+            with self.subTest(key=key):
+                d = self.outing()
+                day,profile = d['days'][0],d['guide']['profile']
+                if key in ('note','type','sight_id'): day['altitude'].pop(key)
+                elif key=='day_dates': d['attractions'][0]['day_dates']=[d['days'][1]['date']]
+                elif key=='backup': day['altitude']['sight_id']='lane'
+                elif key=='known': day['overnight_source']='待核'
+                elif key=='wrong_chart': profile.update(kind='海拔',path='high.png',caption='误画全程')
+                elif key in ('reason','comparison'): profile.pop(key)
+                else: day.pop(key)
+                with self.assertRaises(ValueError): build(d)
+                self.assertTrue(any('海拔' in v for v in audit(d,ASSETS)['errors']))
+
+    def test_local_no_drive_or_last_day(self):
+        d = self.outing()
+        first,last = d['days']
+        first.pop('driving_hours_range')
+        first.update(legs=[],movement='步行两小时',connection='景区接驳')
+        last.update(high_point='返程山口',high_m=1980,high_source='路线测量',
+                    altitude=dict(type='途经山口',note='山口只通过，不停车。'))
+        plan = build(d)
+        self.assertEqual(inspect(plan,d)['maps'],2)
+        self.assertEqual(len(assess(d).rows),2)
+        self.assertIn('返程无住宿',dump(plan))
+        self.assertNotIn('altitudes',dump(plan))
+        last['overnight_m']=0
+        with self.assertRaises(ValueError): build(d)
+
+    def test_criteria_and_missing_values(self):
+        for case in ['overnight','consecutive','trek','share','plan']:
+            d = self.outing()
+            p = d['guide']['profile']
+            p.update(path='height.png',caption='双海拔')
+            a,b = d['days']
+            b.update(high_point='观景台',high_m=2500,high_source='路线实测')
+            if case=='overnight':
+                a.update(overnight_m=2500, high_m=2500)
+                b['altitude']=dict(type='途经山口')
+            elif case in ('trek','share','plan'):
+                a['high_m']=2100
+                b.update(high_m=2150,altitude=dict(type='山地徒步'))
+                a['altitude']['type']='山地徒步'
+                p['comparison']=dict(trek='多日山地徒步',share='山地对比',plan='影响跨日安排')[case]
+            with self.subTest(case=case):
+                choice=assess(d)
+                self.assertEqual((choice.scope,choice.kind,len(choice.rows)),('全程','海拔',2))
+                inspect(build(d),d)
+                for kind in ('省略','移动强度'):
+                    p['kind']=kind
+                    with self.assertRaises(ValueError): build(d)
+                p.pop('kind')
+                b.pop('high_source')
+                with self.assertRaises(ValueError): build(d)
+
+    def test_nine_day_outing_and_share_boundary(self):
+        d = self.outing()
+        p = d['guide']['profile']
+        first,last = d['days']
+        plain = self.data['days'][0]
+        d['days'] = [first]+[dict(plain,date='2030-05-%02d'%i) for i in range(2,9)]+[dict(last,date='2030-05-09')]
+        self.assertEqual(list(assess(d).rows),['2030-05-01'])
+        d['days'][1].update(high_point='隧道北口',high_m=2650,high_source='道路资料',
+            overnight_m=380,overnight_source='镇区记录',altitude=dict(type='途经山口',note='隧道通过'))
+        self.assertEqual(assess(d).scope,'局部')
+        p.update(comparison='山地对比',path='alt.png',caption='主线')
+        with self.assertRaisesRegex(ValueError,'三分之一'): assess(d)
+        d['days'][4]['altitude']=dict(type='山地转场')
+        with self.assertRaises(ValueError): assess(d)
+        for day in d['days'][2:]:
+            day.update(high_m=1200,high_source='道路资料',high_point='途经镇')
+            if day!=d['days'][-1]:
+                day.update(overnight_m=380,overnight_source='镇区记录')
+        self.assertEqual(assess(d).trigger,'山地对比')
+        self.assertEqual(len(assess(d).rows),9)
+
+    def test_flat_optional_and_legacy(self):
+        d = self.data
+        d['guide']['profile']=dict(comparison='无',reason='城市平原短途，无需比较')
+        d['days'][0].update(high_m=135,high_source='城市记录',high_point='公园')
+        self.assertEqual(assess(d).scope,'不展示')
+        plan=build(d)
+        self.assertEqual(inspect(plan,d)['images'],3)
+        self.assertNotIn('海拔',dump(plan))
+        self.assertFalse(any('双序列' in x or '强度可读' in x for x in ui_items(plan)))
+        self.assertTrue(any('01–04' in x for x in ui_items(plan)))
+        self.assertNotIn('profile.png',mock_snapshot(plan)['attachments'])
+        d['guide']['profile'].update(kind='移动强度',caption='每日步行距离',path='walk.png')
+        self.assertEqual(inspect(build(d),d)['images'],4)
+        legacy = self.mountain()
+        p = legacy['guide']['profile']
+        p.pop('comparison')
+        p.pop('reason')
+        legacy['trip']['highland']=True
+        with self.assertRaisesRegex(ValueError,'highland'): assess(legacy)
+        legacy['days'][0]['overnight_m']=2750
+        legacy['days'][1]['high_m']=2750
+        self.assertEqual(assess(legacy).scope,'全程')
+        legacy['guide']['profile']['kind']='省略'
+        with self.assertRaises(ValueError): build(legacy)
+
+    def test_local_layout_tampering(self):
+        d = self.outing()
+        for fault in ['heading','renumber','sight','note','day','photo','extra']:
+            with self.subTest(fault=fault):
+                plan=build(d)
+                route=plan['children'][3]['children'][0]['children']
+                item=lambda name: next(n for n in walk(plan) if n.get('component')==name)
+                if fault=='heading': route[3]['text'][1]['text']='　沿途海拔'
+                if fault=='renumber': route[3]['text'][0]['text']='03'
+                if fault=='sight': item('sight_altitude')['text'].pop()
+                if fault=='note': item('altitude_note')['text'][-1]['text']='不同提示'
+                if fault=='day': item('metrics_alt')['children'][1]['cells'][2][0]['text']='假数据'
+                if fault=='photo': route.insert(3,deepcopy(route[1]))
+                if fault=='extra': route.append(next(n for n in walk(build(self.mountain())) if n.get('component')=='altitudes'))
+                with self.assertRaises(ValueError): inspect(plan,d)
+
+    def test_automatic_multiday_hiking(self):
+        d = self.outing()
+        d['guide']['profile'].update(path='hiking.png',caption='山地行程')
+        first,last = d['days']
+        first['altitude']['type']='山地徒步'
+        first['high_m']=2250
+        last.update(high_point='山道',high_m=2300,high_source='示例测量',altitude=dict(type='山地徒步'))
+        self.assertEqual(assess(d).trigger,'连续山地徒步')
+        plan=build(d)
+        inspect(plan,d)
+        self.assertIn('从北岸换乘',render(plan,ASSETS,True))
+        self.assertTrue(any('双序列' in name for name in ui_items(plan)))
+        self.assertFalse(any('局部 DAY' in name for name in ui_items(plan)))
+        d['guide']['profile']['kind']='省略'
+        with self.assertRaises(ValueError): build(d)
+
+    def test_reject_missing_basis(self):
+        for why in ['缺数据','资料缺失','暂时没有数据','不适用','未查证','待核']:
+            d = self.outing()
+            d['guide']['profile']['reason']=why
+            with self.subTest(reason=why), self.assertRaises(ValueError): assess(d)
+        for value in ['未知来源','待验证','未查证','missing','not checked']:
+            d = self.outing()
+            d['days'][0]['high_source']=value
+            with self.subTest(source=value), self.assertRaises(ValueError): assess(d)
+
+    def test_local_and_flat_accept(self):
+        for local in [True,False]:
+            with self.subTest(local=local), TemporaryDirectory() as temp:
+                root=Path(temp)
+                d=self.outing() if local else deepcopy(self.data)
+                d['guide']['profile']=dict(comparison='无',reason='当天往返' if local else '平原短途')
+                d=json.loads(dump(d).replace('example.invalid','example.test'))
+                d.pop('fixture_only')
+                d['transport'].update(self_drive=False,tab='铁路与接驳',icon='🚆')
+                for day in d['days']:
+                    day.pop('driving_hours_range')
+                    day['movement']='班车两小时'
+                for a in d['attractions']:
+                    a['images'][0].update(visual_verified=True,display_verified=True)
+                pixel=b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+                for file in ['lake.jpg','lane.jpg','cover.jpg','route.png']:
+                    (root/file).write_bytes(pixel)
+                manifest,out,review=root/'input.json',root/'out',root/'review.json'
+                manifest.write_text(dump(d))
+                cli=[sys.executable,'-B',str(CLI)]
+                subprocess.run([*cli,'build',manifest,out],capture_output=True,check=True)
+                rec=read(out/'html-review.template.json')
+                rec['evidence']=dict(colors='sample A',columns='sample B',route='sample C',profile='sample D')
+                rec['observations']=dict.fromkeys(rec['observations'],'pass')
+                def gate(code):
+                    review.write_text(dump(rec))
+                    result=subprocess.run([*cli,'accept',manifest,out,'--html-review',review],capture_output=True)
+                    self.assertEqual(result.returncode,code,result.stdout+result.stderr)
+                    self.assertIs(json.loads(result.stdout or result.stderr)['delivery_ready'],code==0)
+                gate(0)
+                rec['evidence']['profile']='未查证'
+                gate(2)
+                rec['evidence']['profile']='sample D'
+                key=next(k for k in rec['observations'] if ('局部 DAY' if local else '01–04') in k)
+                rec['observations'][key]='pending'
+                gate(1)
+                del rec['observations'][key]
+                gate(1)
+
+    def test_route_order_and_review(self):
+        for items in [[],['乙镇','北岸','甲城'],['甲城','乙镇']]:
+            data = self.mountain()
+            data['days'][0]['map_route']=items
+            with self.assertRaises(ValueError):
+                build(data)
+        for note in ('pending colors','失败','未验证','没检查','pass','待核','不通过','没通过','未查证','not checked','missing','不适用'):
+            with self.assertRaises(ValueError):
+                evidence(dict(revision='1',target='2',evidence=dict(
+                    colors=note,columns='图文检查 A',route='地图检查 B',profile='海拔检查 C')),'1','2')
+
+    def test_rendered_charts(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest('安装 Pillow 后复验制图')
+        font = Path(os.environ.get('GUIDE_FONT','/System/Library/Fonts/STHeiti Medium.ttc'))
+        if not font.is_file():
+            self.skipTest('设置 GUIDE_FONT 为中文字体路径后复验制图')
+        data = self.mountain()
+        data['guide']['chart_font'] = str(font)
+        data['transport']['self_drive'] = False  # flight tab plus driving days
+        with TemporaryDirectory() as path:
+            root = Path(path)
+            Image.new('RGB',(800,900),'white').save(root/'terrain.png')
+            charts(data,root,True)
+            charts(data,root)
+            with self.assertRaises(ValueError):
+                charts(data,root,True)
+            for name in ('profile.png','route.png'):
+                file = root/name
+                original = file.read_bytes()
+                file.write_bytes((root/'terrain.png').read_bytes())
+                with self.assertRaisesRegex(ValueError,'重绘不符'):
+                    charts(data,root)
+                file.write_bytes(original)
+            data['days'][0]['high_m']+=100
+            with self.assertRaisesRegex(ValueError,'重绘不符'):
+                charts(data,root)
+            data['guide']['route_map']['offsets'] = {'甲城':[-2000,0]}
+            with self.assertRaisesRegex(ValueError,'越界'):
+                charts(data,root)
+
+    def test_panorama_and_supplement(self):
+        place = self.data['attractions'][0]
+        place.update(layout='panorama')
+        place['images'].append(dict(place['images'][0],path='detail.jpg'))
+        self.assertEqual(inspect(build(self.data),self.data)['images'],5)
+        place.pop('layout')
+        self.assertEqual(inspect(build(self.data),self.data)['folds'],14)
+
+    def test_no_car_no_hotel(self):
+        d = self.data
+        d['guide']['profile'] = dict(comparison='无',reason='低地单日步行，无跨日比较')
+        d['days'] = d['days'][1:]
+        day = d['days'][0]
+        day.pop('driving_hours_range')
+        day.update(legs=[],movement='30 分钟',connection='步行',group='徒步')
+        d['trip']['start_date'] = day['date']
+        d.update(alternatives=[],budget=d['budget'][1:])
+        d['transport'].update(self_drive=False,tab='铁路与接驳',icon='🚆')
+        plan = build(d)
+        self.assertEqual(inspect(plan,d)['maps'],0)
+        self.assertNotIn('hotels',dump(plan))
+        self.assertNotIn('逐段导航记录',dump(plan))
+
+    def test_bad_inputs(self):
+        for change in ['cap','gap','hours','search','scheme','check','empty','duplicate']:
+            with self.subTest(change=change):
+                d = deepcopy(self.data)
+                day = d['days'][0]
+                if change=='cap': day['hotel']['rates']=[200,500]
+                if change=='gap': day['legs'][1]['from']='unknown'
+                if change=='hours': day['driving_hours_range']=[1,1]
+                if change=='search': day['legs'][0]['url']='https://example.invalid/search?q=x'
+                if change=='scheme': d['attractions'][0]['location_url']='javascript:alert(1)'
+                if change=='check': d['book']['checks']=[dict(text='x',checked='yes')]
+                if change=='empty': day['timeline']=[]
+                if change=='duplicate': d['alternatives']*=2
+                with self.assertRaises(ValueError):
+                    build(d)
+
+    def test_preview_escaping(self):
+        self.data['guide']['title']='<script>alert("x")</script>'
+        html = render(build(self.data),ASSETS,True)
+        self.assertIn('&lt;script&gt;',html)
+        self.assertNotIn('<script>alert',html)
+        self.assertNotIn('<iframe',html)
+        self.assertEqual(html.count('<details>'),13)
+        self.assertEqual(html.count('role="tablist"'),3)
+        self.assertIn('type="checkbox" checked',html)
+        for path in ['../SKILL.md','guide.js','absent.png']:
+            with self.assertRaises(ValueError):
+                media(ASSETS,path)
+
+    def test_publication(self):
+        snap = mock_snapshot(self.plan)
+        self.assertEqual(published(self.plan,snap,'unit-test'),[])
+        for fault in ['image','width','date','link','col','fold','tick','missing']:
+            with self.subTest(fault=fault):
+                s = deepcopy(snap)
+                nodes = list(walk(s['page']))
+                item = lambda kind: next(x for x in nodes if x['type']==kind)
+                if fault=='image': item('image')['asset']='https://example.invalid'
+                if fault=='width': s['page']['full_width']=False
+                if fault=='date': item('text')['text'][-1].pop('date')
+                if fault=='link': item('embed')['url']='x'
+                if fault=='col': item('table')['children'][0]['cells'].reverse()
+                if fault=='fold': item('toggle')['type']='sub_header'
+                if fault=='tick': item('to_do')['checked']=False
+                if fault=='missing': s['observations'].popitem()
+                self.assertTrue(published(self.plan,s,'unit-test'))
+        with self.assertRaises(ValueError):
+            published(self.plan,snap,'wrong-page')
+        snap['attachments']['cover.jpg']='https://example.invalid'
+        with self.assertRaises(ValueError):
+            published(self.plan,snap,'unit-test')
+
+    def test_raw_readback(self):
+        date = spans([['‣',[['d',{'start_date':'2030-05-01','end_date':'2030-05-02'}]]]])
+        self.assertEqual(date[0]['end'],'2030-05-02')
+        raw = {'t':{'type':'table','content':['r'],'format':dict(table_block_column_order=['a','b'],
+              table_block_column_header=True,table_block_column_format={'a':{'width':160},'b':{'width':260}})},
+               'r':{'type':'table_row','format':{'block_color':'teal_background'},
+                    'properties':{'b':[['B']],'a':[['A',[['b']]]]}}}
+        blocks = [{'blockId':'t','blockSubtree':{'block':{k:{'value':v} for k,v in raw.items()}}}]
+        table = extract({},blocks)['children'][0]
+        self.assertEqual(table['widths'],[160,260])
+        self.assertEqual(table['children'][0]['background'],'teal')
+        self.assertTrue(table['children'][0]['cells'][0][0]['bold'])
+        raw['t']['content'] = ['t']
+        with self.assertRaises(ValueError):
+            extract({},blocks)
+
+    def test_fixture_with_media(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            data = json.loads(dump(self.data).replace('example.invalid','example.test'))
+            data.pop('fixture_only')
+            data['transport'].update(self_drive=False,tab='铁路与接驳',icon='🚆')
+            data['trip'].update(delivery='both',notion_target='unit-test')
+            for day in data['days']:
+                day.pop('driving_hours_range')
+                day['movement']='三小时'
+            # Synthetic single-pixel file for testing the embed path only.
+            pixel = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+            snap = mock_snapshot(build(data))
+            for asset in snap['attachments']:
+                (root/asset).write_bytes(pixel)
+            trip = root/'trip.json'
+            trip.write_text(dump(data))
+            result = root/'local'
+            script = [sys.executable,'-B',str(CLI)]
+            def code(*args):
+                return subprocess.run(script+list(args),capture_output=True).returncode
+            self.assertEqual(code('build',trip,result),0)
+            self.assertEqual((result/'guide.html').read_text().count('data:image/png;base64,'),5)
+            self.assertEqual(code('check',trip,result),1)
+            for a in data['attractions']:
+                a['images'][0].update(visual_verified=True)
+            trip.write_text(dump(data))
+            self.assertEqual(code('check',trip,result),0)
+            self.assertEqual(code('check',trip,result,'--final'),1)
+            for a in data['attractions']:
+                a['images'][0].update(display_verified=True)
+            trip.write_text(dump(data))
+            self.assertEqual(code('check',trip,result,'--final'),0)
+            observed = root/'observed.json'
+            html = root/'review.json'
+            record = read(result/'html-review.template.json')
+            snap.update(revision=record['revision'],evidence=dict(colors='sample A',columns='sample B',
+                        route='sample C',profile='sample D'))
+            observed.write_text(dump(snap))
+            self.assertEqual(code('verify',trip,observed,'--target','unit-test'),0)
+            gate = ('accept',trip,result,'--snapshot',observed,'--target','unit-test','--html-review',html)
+            self.assertEqual(code('accept',trip,result,'--html-review',html),2)
+            self.assertEqual(code(*gate[:-2]),2)
+            record['evidence'] = snap['evidence']
+            html.write_text(dump(record))
+            self.assertEqual(code(*gate),1)
+            record['observations'] = dict.fromkeys(record['observations'],'pass')
+            html.write_text(dump(record))
+            result_ok = subprocess.run(script+list(gate),capture_output=True)
+            self.assertEqual(result_ok.returncode,0,result_ok.stderr)
+            self.assertIs(json.loads(result_ok.stdout)['delivery_ready'],True)
+            observed.write_text(dump(dict(snap,revision='old')))
+            self.assertEqual(code(*gate),2)
+            observed.write_text(dump(dict(snap,target='wrong')))
+            self.assertEqual(code(*gate),2)
+            observed.write_text(dump(dict(snap,observations=dict(snap['observations'],extra='failed'))))
+            self.assertEqual(code(*gate),1)
+            bad = deepcopy(snap)
+            bad['page']['children'][2]['color']='orange'
+            observed.write_text(dump(bad))
+            self.assertEqual(code(*gate),1)
+            snap['observations'].popitem()
+            observed.write_text(dump(snap))
+            self.assertEqual(code('verify',trip,observed,'--target','unit-test'),1)
+            self.assertEqual(code(*gate),1)
+
+    def test_cli(self):
+        with TemporaryDirectory() as directory:
+            out = Path(directory)/'out'
+            def call(code,*args):
+                result = subprocess.run([sys.executable,'-B',str(CLI),*args],text=True,capture_output=True)
+                self.assertEqual(result.returncode,code,result.stdout+result.stderr)
+                return json.loads(result.stdout or result.stderr)
+            call(2,'build',EXAMPLE,out)
+            call(0,'build',EXAMPLE,out,'--demo')
+            call(2,'build',EXAMPLE,out,'--demo')
+            call(0,'check',EXAMPLE,out,'--demo')
+            call(2,'verify',EXAMPLE,out/'layout.json','--target','unit-test')
+            (out/'guide.html').write_text('modified')
+            bad = read(out/'layout.json')
+            bad['children'].pop()
+            (out/'layout.json').write_text(dump(bad))
+            self.assertEqual(len(call(1,'check',EXAMPLE,out,'--demo')['errors']),2)
+            self.data['budget_total']=100
+            path = out/'bad.json'
+            path.write_text(dump(self.data))
+            call(1,'build',path,out/'bad','--demo')
+            self.assertFalse((out/'bad').exists())
+
+
+if __name__=='__main__':
+    unittest.main()

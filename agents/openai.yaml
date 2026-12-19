@@ -1,0 +1,4 @@
+interface:
+  display_name: "图文旅行攻略"
+  short_description: "用 G318 模板制作实景图文攻略、交互路书并逐项验收"
+  default_prompt: "用 $travel-guide 按 G318 标准模板为我的下次旅行制作图文攻略，核实路线、交通住宿和景点配图，用组件生成并验收，按我指定的目标交付。"

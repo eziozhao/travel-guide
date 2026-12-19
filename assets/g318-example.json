@@ -1,0 +1,51 @@
+{
+  "fixture_only": true,
+  "trip": {"delivery":"html","destination":"示例湖区","start_date":"2030-05-01","end_date":"2030-05-02","travelers":2,"rooms_per_night":2,"currency":"CNY","room_night_cap":450,"max_drive_hours":4},
+  "guide": {
+    "title":"湖岸与山林 · 两日自驾","icon":"🌲","theme":"湖区漫行","route":"甲城 → 乙湖 → 甲城",
+    "cover":"cover.jpg","nights":"1 晚 · 每晚 2 间",
+    "metrics":[["180 公里","往返自驾"],["5 公里","首日步行"],["4 小时","每日驾驶上限"]],
+    "intro":"第一天从北岸沿水走到林边，傍晚住在湖畔。第二天从南岸返程，遇雨改走老街。所有地点、价格和链接均为虚构示例。",
+    "route_map":{"style":"geographic","base":"terrain.png","credit":"虚构地形示例","projection":"mercator",
+      "bounds":[100,25,102,27],"points":{"甲城":[100.4,25.4],"北岸":[101.1,26.6],"乙镇":[101.6,26.1]},"path":"route.png","caption":"两日路线与住宿 · 位置与顺序示意"},
+    "profile":{"path":"profile.png","caption":"两日步行距离 · 公里","comparison":"无","kind":"移动强度","reason":"全程低地湖区，以步行距离比较强度"},
+    "constraint":"下午四点前离开北岸，留出入住时间。","legend":"浅黄为返程时间较紧的一天。",
+    "topic":"湖岸｜从水面到林缘","story":[["岸边","沿栈道看近岸水草。"],["林缘","走到林边再回望湖面。"]],
+    "clock":"当地时间，导航用时另加停车和休息。"
+  },
+  "days":[
+    {"date":"2030-05-01","route":["甲城","北岸","乙镇"],"overnight":"乙镇","room_count":2,"room_rate_estimate":350,
+     "hotel":{"name":"湖畔客栈","url":"https://example.invalid/stay","rooms":"单人间、双床间，均含早","rates":[300,400],"basis":"估算","ask":"晚到能否保留两间房？"},
+     "group":"湖区 · 北岸与南岸","driving_hours_range":[2,3],
+     "timeline":[["09:00—10:20","甲城出发，到北岸停车"],["10:20—16:00","走栈道 5 公里，沿途午餐"],["16:00—17:00","前往乙镇入住"]],
+     "fallback":"下雨则用老街替换北岸。","map_note":"北岸停车场为转场点。",
+     "legs":[{"from":"甲城","to":"北岸","km":70,"minutes":80,"roads":"湖滨路","url":"https://example.invalid/dir/a/b"},{"from":"北岸","to":"乙镇","km":20,"minutes":30,"roads":"北路","url":"https://example.invalid/dir/b/c"}]},
+    {"date":"2030-05-02","route":["乙镇","甲城"],"room_count":0,"driving_hours_range":[2,3],"highlight":"yellow",
+     "timeline":[["09:00","退房，沿南岸返程"],["12:00","到家"]],
+     "fallback":"十点后出发则取消南岸停留。","map_note":"预留进城时间。",
+     "legs":[{"from":"乙镇","to":"甲城","km":90,"minutes":110,"roads":"南路","url":"https://example.invalid/dir/c/a"}]}
+  ],
+  "alternatives":[{"label":"雨天 · 老街","route":["甲城","老街"],"map_note":"替换北岸，抵达后再查去乙镇的路。","legs":[{"from":"甲城","to":"老街","minutes":60,"km":45,"roads":"老街路","url":"https://example.invalid/dir/a/d"}]}],
+  "attractions":[
+    {"id":"lake","name":"北岸","role":"main","day_dates":["2030-05-01"],"focus":"栈道尽头的芦苇","when":"5 月 1 日上午 · 约 3 小时",
+     "summary":"从北门上栈道，走到观景台折返。","photo_spot":"站在平台内侧朝东拍，取芦苇作前景。",
+     "topic":"北岸｜水边有哪些层次","story":[["近处","先看芦苇。"],["中景","越过浅滩看湖面。"],["远处","沿山脊找出岸线。"]],
+     "entry":"北门停车后步行。","fees":"示例免费","location_url":"https://example.invalid/lake",
+     "images":[{"path":"lake.jpg","caption":"北岸 · 栈道与芦苇","credit":"示例作者","source_url":"https://example.invalid/photo/1","rights":"占位","visual_verified":false,"display_verified":false}]},
+    {"id":"lane","name":"老街","role":"backup","day_dates":["2030-05-01"],"focus":"沿街有廊","when":"5 月 1 日遇雨替换北岸 · 1 小时",
+     "summary":"由西门进，沿长廊走到东门。","photo_spot":"在西门朝东取景，保留檐下的光影。",
+     "topic":"老街｜从街口看屋檐","story":[["街口","向上看坡屋顶。"],["廊下","观察柱间的光影。"]],
+     "entry":"西门停车。","fees":"示例免费","location_url":"https://example.invalid/lane",
+     "images":[{"path":"lane.jpg","caption":"老街 · 檐下","credit":"示例作者","source_url":"https://example.invalid/photo/2","rights":"占位","visual_verified":false,"display_verified":false}]}
+  ],
+  "stay":{"division":"2 人 · 2 间","policy":"每间含税不超过 450 元。","quoted":"示例估算，未开售","platform":"示例平台","url":"https://example.invalid/stay","cancel":"预订前核对取消截止时间。","pending":"待核早餐与停车。","quotes":[["5 月 1 日 · 乙镇","湖畔客栈","镇中客栈","均待开售"]],"location":"从镇口到店需另查入口。","question":"有停车位吗？","meals":[["乙镇","晚餐尝当地面食。"]],"food_budget":"两人共 200 元。","reserve_note":"转场余量","exclusions":"不含个人购物。"},
+  "budget":[{"name":"住宿","amount":700,"category":"lodging","status":"estimate","basis":"300 + 400"},{"name":"餐食","amount":200,"category":"food","status":"estimate","basis":"两人两日"},{"name":"用车","amount":150,"category":"car","status":"estimate","basis":"油费与停车"},{"name":"机动","amount":100,"category":"reserve","status":"estimate","basis":"备用"}],
+  "budget_total":1150,
+  "transport":{"heading":"往返自驾","icon":"🚙","tab":"自驾与装备","self_drive":true,
+    "outbound":{"direction":"去程","rows":[["甲城","北岸","1小时20分","9 点出发，最迟 10 点"]],"note":"出发前查停车位。"},
+    "return":{"direction":"返程","rows":[["乙镇","甲城","1小时50分","最迟 10 点出发"]],"note":"预留进城时间。"},
+    "details":[["延误","缩短停留。"]],"local":"停车与接驳","nodes":[["北岸","仅停北门停车场。"],["乙镇","向住处问车位。"]],"critical_rows":[1]},
+  "book":{"queried":"2030-04-01","tip":"按停车场查路线，时间不含休息。","buffer":"另留一小时。","alternative_note":"下雨时改去老街。","risk":"湖区应急","priority":"先离开水边，再决定去向。","warning":"遇到封闭立即折返。",
+    "emergency":[["封路","停止通行。"],["紧急情况","联系当地救援。"]],
+    "packing":{"证件":[{"text":"驾驶证","checked":true},"身份证"],"衣物":["雨衣"]},"checks":["出发前一天复查路线","出发前复查天气"]}
+}

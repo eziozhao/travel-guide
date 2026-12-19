@@ -1,0 +1,24 @@
+*{box-sizing:border-box}
+body{margin:0;color:#2e322f;font:16px/1.7 system-ui,"PingFang SC",sans-serif;overflow-wrap:anywhere}
+main{width:min(1160px,92%);margin:0 auto 5rem}
+header img{width:100%;height:clamp(170px,27vh,360px);object-fit:cover}
+.placeholder{background:linear-gradient(120deg,#e5f2ec,#faf2e7);display:grid;place-items:center;color:#466257;min-height:210px}
+h1,h2,h3{line-height:1.35;letter-spacing:.01em}
+h1{font-size:clamp(26px,4vw,39px)}h2{margin-top:2em}h3{margin:1em 0 .5em}
+p,figure{margin:.7em 0}a{color:inherit;text-underline-offset:4px}hr{margin:2rem 0;border:0;border-top:1px solid #e0e5e2}
+.grid{display:grid;gap:1.25em;margin:1.4em 0}.grid>div{min-width:0}.grid h3:first-child,.grid figure:first-child{margin-top:0}
+aside{display:flex;gap:.65em;padding:1em;border-radius:6px;height:100%}aside p{margin:0}
+.teal{color:#19735e}.blue{color:#1e67a3}.gray,figcaption,time{color:#626963}.orange{color:#af5218}
+.bg-teal{background:#e3f2eb}.bg-orange{background:#ffebd7}.bg-blue{background:#e5f1fc}.bg-brown{background:#f4ebe5}
+.bg-gray,time{background:#f1f2f2}.bg-yellow{background:#fff3c9}.bg-red{background:#ffe2dd}
+p.bg-teal,time{padding:.2em .55em;border-radius:4px}figcaption{font-size:.9em;margin-top:.4em}
+[role=tablist],.scroll{overflow-x:auto;margin:1em 0}
+[role=tablist]{display:flex;border-bottom:1px solid #dee3df;gap:.75em}
+button{color:#616861;background:none;font:inherit;border:0;border-bottom:3px solid transparent;white-space:nowrap;padding:.6em .65em;cursor:pointer}
+button[aria-selected=true]{color:#1b6351;border-color:currentColor;font-weight:650}
+table{border-collapse:collapse;width:100%;table-layout:fixed}td,th{text-align:left;vertical-align:top;padding:.5em .7em;border:1px solid #dde3df}
+figure img,iframe{max-width:100%;display:block;border:0;border-radius:5px}iframe{width:100%}
+details{padding:.45em 0 .45em 1.3em}summary{margin-left:-1.3em;cursor:pointer}summary>*{display:inline}
+label{display:block;width:fit-content;cursor:pointer;padding:.25em 0}input{accent-color:#157359;margin-right:.65em}input:checked+span{text-decoration:line-through;color:#727872}
+@media(max-width:760px){.grid{grid-template-columns:1fr!important;gap:.65em}body{font-size:15px}h2{font-size:1.32em}}
+@media print{[role=tabpanel][hidden]{display:block!important}button,iframe{display:none}.scroll{overflow:visible}table{min-width:0!important;font-size:10pt}col{width:auto!important}figure,tr{break-inside:avoid}}
