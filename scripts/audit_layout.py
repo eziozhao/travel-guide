@@ -1,5 +1,6 @@
 """Independent G318 invariants, structural diff and post-publication evidence checks."""
 from copy import deepcopy
+import re
 from components import SPEC, need, string, rich
 from elevation import assess
 from notion_snapshot import extract, merged
@@ -204,6 +205,44 @@ def diff(expected, actual, path='page'):
         yield path+' 不一致'
 
 
+# Editorial cues are prompts for close reading, never a factuality score.
+_STORY_CUES = {
+    '拍摄与机位': re.compile(r'取景|构图|机位|长焦|中焦|广角|收相机|拍人物|禁拍|试着.{0,8}挪'),
+    '行程与参观': re.compile(r'退房|入住|停车场|接驳|折返点|提前折返|集合位置|回程时间|回[^，。]{1,8}休息|就该.{0,4}(?:出发|返程|收拾|离开)|预留.{0,5}(?:小时|分钟|半天)'),
+    '配图说明': re.compile(r'资料照|旧照片|原照片|配图记录|照片中|照片里|航拍图|旧影像'),
+    '观景指引': re.compile(r'不妨|可以先看|先看.{0,16}再|看一看|沿.{1,8}走一段|站在.{0,8}挪|留意.{0,8}差异'),
+}
+
+
+def story_reviews(places):
+    """Inspect only the knowledge copy. Keep evidence and editorial decisions out of the published text."""
+    def compact(value):
+        return ''.join(plain(rich(value)).split())
+
+    reviews = []
+    for place in places:
+        paragraphs = [compact(p) for _, p in place['story']]
+        size = sum(map(len, paragraphs))
+        hints, errors = [], []
+        if re.search(r'怎么拍|如何拍|怎样.{0,4}看清|从哪.{0,4}看|哪里拍|怎么玩',place['topic']):
+            hints.append('题目偏向游览或摄影，核对能否改问当地历史或形成过程')
+        if size < 240:
+            hints.append('篇幅较短，核对是否讲清来龙去脉，不为字数补写')
+        practical = {compact(place[k]) for k in ('summary', 'photo_spot', 'entry', 'fees') if place.get(k)}
+        for index, ((heading, _), paragraph) in enumerate(zip(place['story'], paragraphs), 1):
+            if paragraph in paragraphs[:index-1]:
+                errors.append(f'第{index}节与前文整段重复')
+            if paragraph in practical:
+                errors.append(f'第{index}节整段照搬简介或实用信息')
+            for label, pattern in _STORY_CUES.items():
+                match = pattern.search(compact(heading) + ' ' + paragraph)
+                if match:
+                    hints.append(f'第{index}节核对{label}「{match.group()}」是否应移出科普')
+        reviews.append(dict(name=place['name'], topic=place['topic'], chars=size,
+                            hints=hints, errors=errors))
+    return reviews
+
+
 def ui_items(plan, html=False):
     """Produce stable test names even for duplicate toggle titles."""
     targets = []
@@ -223,6 +262,10 @@ def ui_items(plan, html=False):
         if node['type']=='column_list' and len(node['children'])==2:
             title = next(n for n in walk(node) if n['type']=='sub_sub_header')
             targets.append('单景点一图一文、交替、窄屏归属、双折叠及正文色 '+plain(title['text']))
+            story = next(n for n in walk(node) if n['type']=='toggle' and
+                         n['text'][0].get('color')=='blue')
+            targets.append('科普复核 · 回答题目、核实两条当地知识、讲清历史或成因、分离实用提醒 · '
+                           +plain(story['text']))
         if node.get('component')=='sight_altitude':
             targets.append('核景点与局部海拔提示归属 '+node['text'][-1]['text'].strip())
         if local and node['type']=='sub_sub_header' and node.get('collapsible'):

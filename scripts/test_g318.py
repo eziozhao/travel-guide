@@ -13,7 +13,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from audit_layout import diff, inspect, published, ui_items, walk
+from audit_layout import diff, inspect, published, ui_items, walk, story_reviews
 from build_guide import build
 from components import ASSETS, SPEC
 from guide import dump, read, evidence
@@ -44,11 +44,58 @@ class TestG318(unittest.TestCase):
 
     def test_golden(self):
         self.assertEqual(hashlib.sha256(dump(self.plan).encode()).hexdigest(),
-                         'f0ebabb20e8de7e8c0ed82baf224555c8fb9dac6c61591db6bb105f04ef4d731')
+                         'c963b6ecc9f158787e379b521cc6cb83e2950d71febc56c1b94445e36f391a05')
         self.assertEqual(inspect(self.plan,self.data),dict(tabs=3,folds=13,tables=15,images=4,maps=4,tasks=5))
         self.assertEqual({n['component'] for n in walk(self.plan) if n['type']=='table'},set(SPEC['tables'])-{'metrics_alt','altitudes'})
-        self.assertEqual(len(ui_items(self.plan)),42)
+        self.assertEqual(len(ui_items(self.plan)),44)
         self.assertTrue(any('跨日比较' in item for item in ui_items(self.plan)))
+
+    def test_story_scope(self):
+        lake, lane = self.data['attractions']
+        reviews = story_reviews([lake,lane])
+        self.assertTrue(all(not item['errors'] for item in reviews))
+        self.assertTrue(all(item['chars'] >= 230 for item in reviews))
+        # A logistical sentence in a shooting tip is fine. The same advice in
+        # the last paragraph deserves review, even in an otherwise long story.
+        lake['photo_spot'] = '退房前拍一张。'
+        self.assertFalse(story_reviews([lake])[0]['hints'])
+        lake['story'][-1][1] += lake['photo_spot']
+        flagged = story_reviews([lake])[0]
+        self.assertTrue(flagged['hints'])
+        self.assertFalse(flagged['errors'])
+        lane['story'] = [['旧渡口','渡船曾收取过江费用。'],['新桥','桥通车后渡口停航。']]
+        short = story_reviews([lane])[0]
+        self.assertFalse(short['errors'])
+        self.assertTrue(short['hints'])
+
+    def test_story_duplicate_blocks_check(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            lake = self.data['attractions'][0]
+            lake['story'][1][1] = lake['story'][0][1]
+            lake['story'][2][1] = [{'text':lake['photo_spot'], 'bold':True}]
+            manifest = root/'trip.json'
+            manifest.write_text(dump(self.data))
+            def call(command):
+                return subprocess.run([sys.executable,'-B',str(CLI),command,manifest,root/'draft','--demo'],
+                                      capture_output=True)
+            self.assertEqual(call('build').returncode,0)
+            check = call('check')
+            self.assertEqual(check.returncode,1,check.stderr)
+            report = json.loads(check.stdout)
+            self.assertEqual(len(report['story_review'][0]['errors']),2)
+            self.assertEqual(len(report['errors']),2)
+
+    def test_story_review_including_backup(self):
+        snap = mock_snapshot(self.plan)
+        checks = [k for k in snap['observations'] if '科普复核' in k]
+        self.assertEqual(len(checks),len(self.data['attractions']))
+        for place in self.data['attractions']:
+            item = next(key for key in checks if place['topic'] in key)
+            snap['observations'][item]='pending'
+            self.assertTrue(published(self.plan,snap,'unit-test'))
+            snap['observations'][item]='pass'
+        self.assertFalse(published(self.plan,snap,'unit-test'))
 
     def test_template_invariants(self):
         def table(nodes, name):

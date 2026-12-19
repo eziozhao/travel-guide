@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 import sys
 
-from audit_layout import diff, inspect, published, ui_items, review_errors
+from audit_layout import diff, inspect, published, ui_items, review_errors, story_reviews
 from audit_trip import audit
 from build_guide import build
 from components import need
@@ -81,6 +81,11 @@ def run(args):
                              dates=list(decision.rows))
     plan = build(data)
     report['counts'] = inspect(plan,data)
+    report['story_review'] = story_reviews(data['attractions'])
+    for review in report['story_review']:
+        for issue in review['errors']:
+            message = f"{review['name']} · 科普{issue}"
+            report['warnings' if args.command=='build' else 'errors'].append(message)
     if not demo:
         charts(data,root)
     html = render(plan,root,demo)
