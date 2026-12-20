@@ -21,7 +21,7 @@ async function test() {
     for (const width of [1320,390,320]) {
       await page.setViewportSize({width,height:850});
       const result = await page.evaluate(async () => {
-        let sights=0, tabs=0, folds=0, checks=0, images=0, maps=0;
+        let topics=0, sights=0, tabs=0, folds=0, checks=0, images=0, maps=0;
         const expect = (ok, message) => { if (!ok) throw new Error(message); };
         const visible = el => !!el.getClientRects().length;
         function color(el, expected) {
@@ -95,9 +95,22 @@ async function test() {
                 summary.click();
               }
               expect(!child.open && visible(summary),"Initial fold");
+              const topic = summary.querySelector('.blue');
+              if (topic) {
+                const box = summary.getBoundingClientRect();
+                const lines = Array.from(topic.getClientRects());
+                expect(topic.textContent.trim() && lines.length &&
+                  lines.every(r => r.width > 0 && r.height > 0 && r.left >= -1 &&
+                    r.right <= innerWidth+1 && r.top >= box.top-1 && r.bottom <= box.bottom+1) &&
+                  summary.scrollWidth <= summary.clientWidth+1 &&
+                  summary.scrollHeight <= summary.clientHeight+1,
+                  "Clipped or missing topic "+topic.textContent.slice(0,36));
+                color(topic,blue);
+                topics++;
+              }
               summary.click();
               expect(child.open && visible(child.lastElementChild),"Expand");
-              if (summary.querySelector('.blue')) {
+              if (topic) {
                 for (const [i,p] of [...child.children].slice(1).entries()) {
                   color(i%2 ? p : p.firstElementChild,i%2 ? dark : blue);
                   if (i%2) for (const item of p.querySelectorAll('*')) color(item,dark);
@@ -134,7 +147,8 @@ async function test() {
         }
         await visit(document.body);
         expect(tabs>=5 && folds && checks && sights,"Missing controls");
-        return {width:innerWidth,sights,tabs,folds,checks,images,maps,full,movement,altitudeDays:dailyHeights.length};
+        expect(topics===sights+1, "Check one collapsed title per sight plus the route introduction");
+        return {width:innerWidth,topics,sights,tabs,folds,checks,images,maps,full,movement,altitudeDays:dailyHeights.length};
       });
       console.log(JSON.stringify(result));
     }

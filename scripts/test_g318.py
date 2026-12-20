@@ -48,7 +48,8 @@ class TestG318(unittest.TestCase):
                          'c963b6ecc9f158787e379b521cc6cb83e2950d71febc56c1b94445e36f391a05')
         self.assertEqual(inspect(self.plan,self.data),dict(tabs=3,folds=13,tables=15,images=4,maps=4,tasks=5))
         self.assertEqual({n['component'] for n in walk(self.plan) if n['type']=='table'},set(SPEC['tables'])-{'metrics_alt','altitudes'})
-        self.assertEqual(len(ui_items(self.plan)),44)
+        # 42 layout/interaction checks plus four editorial checks per story.
+        self.assertEqual(len(ui_items(self.plan)),42+4*(1+len(self.data['attractions'])))
         self.assertTrue(any('跨日比较' in item for item in ui_items(self.plan)))
 
     def test_story_scope(self):
@@ -85,18 +86,75 @@ class TestG318(unittest.TestCase):
             self.assertEqual(check.returncode,1,check.stderr)
             report = json.loads(check.stdout)
             self.assertEqual(len(report['story_review'][0]['errors']),2)
+            self.assertEqual(report['story_review'][-1]['topic'],self.data['guide']['topic'])
             self.assertEqual(len(report['errors']),2)
 
     def test_story_review_including_backup(self):
         snap = mock_snapshot(self.plan)
         checks = [k for k in snap['observations'] if '科普复核' in k]
-        self.assertEqual(len(checks),len(self.data['attractions']))
-        for place in self.data['attractions']:
-            item = next(key for key in checks if place['topic'] in key)
-            snap['observations'][item]='pending'
-            self.assertTrue(published(self.plan,snap,'unit-test'))
-            snap['observations'][item]='pass'
+        stories = [self.data['guide']] + self.data['attractions']
+        self.assertEqual(len(checks),4*len(stories))
+        for story in stories:
+            items = [key for key in checks if key.endswith(story['topic'])]
+            self.assertEqual(len(items),4)
+            self.assertTrue(all(key in ui_items(self.plan,True) for key in items))
+            open_key=next(key for key in snap['observations'] if key.endswith('展开并收起 '+story['topic']))
+            self.assertLess(int(items[0].split()[0]),int(open_key.split()[0]))
+            for item in items:
+                snap['observations'].pop(item)
+                self.assertTrue(published(self.plan,snap,'unit-test'))
+                snap['observations'][item]='pending'
+                self.assertTrue(published(self.plan,snap,'unit-test'))
+                snap['observations'][item]='pass'
         self.assertFalse(published(self.plan,snap,'unit-test'))
+
+    def test_collapsed_title_and_section_review(self):
+        lake,lane = self.data['attractions']
+        guide = self.data['guide']
+        initial = story_reviews([lake,lane],guide)
+        self.assertEqual(len(initial),3)
+        self.assertTrue(all(not r['hints'] and not r['errors'] for r in initial))
+        guide['topic']='乙湖｜这里有什么特别之处？'
+        lane['topic']='乙镇老街｜1892 年的火灾改变了哪些商铺？'
+        lake['story'][1][0]='两次变化，相隔十年'
+        report = story_reviews([lake,lane],guide)
+        self.assertTrue(all(r['hints'] and not r['errors'] for r in report))
+        self.assertIn('1892',str(report[1]['hints']))
+        lane['story'][0][1]=[{'text':'1892 年火灾后，粮行重建。'},lane['story'][0][1]]
+        self.assertFalse(story_reviews([lane])[0]['hints'])
+        lake['story'][1][0]=lake['story'][0][0]
+        self.assertTrue(story_reviews([lake])[0]['hints'])
+
+    def test_repeated_questions_and_editorial_length(self):
+        places = [deepcopy(self.data['attractions'][0]) for _ in range(3)]
+        for place,name in zip(places,['东岸','南岸','西岸']):
+            place.update(name=name,topic=name+'｜沿着湖岸向前走，为什么会看到'+name+'的芦苇？')
+        self.assertTrue(all(r['hints'] for r in story_reviews(places)))
+        places[0]['topic']='东岸｜水位为什么升高？'
+        places[1]['topic']='南岸|水位为什么升高'
+        r=story_reviews(places)
+        self.assertTrue(r[0]['hints'] and r[1]['hints'])
+        self.assertFalse(r[2]['hints'])
+        for size in (249,250,450,451):
+            place = dict(name='河湾',topic='河湾｜江水如何冲刷外岸？',
+                         story=[['河床弯曲','甲'*130],['外岸侵蚀','乙'*(size-130)]])
+            review = story_reviews([place])[0]
+            self.assertEqual(bool(review['hints']),size not in (250,450))
+            self.assertFalse(review['errors'])
+
+    def test_story_changes_stale_chinese_archive(self):
+        from offline_pack import archive
+        from zipfile import ZipFile
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            files = {'手机路书.html':render(self.plan,ASSETS,True),'分段导航.csv':'丽江,白沙'}
+            archive(folder,files,True)
+            with ZipFile(folder/'offline.zip') as package:
+                self.assertTrue(all(entry.flag_bits & 0x800 for entry in package.infolist()))
+            self.data['attractions'][1]['topic']='乙镇老街｜粮商如何约定共用通廊？'
+            files['手机路书.html']=render(build(self.data),ASSETS,True)
+            with self.assertRaisesRegex(ValueError,'离线包文件过期'):
+                archive(folder,files,False)
 
     def test_template_invariants(self):
         def table(nodes, name):
@@ -594,6 +652,12 @@ class TestG318(unittest.TestCase):
             result_ok = subprocess.run(script+list(gate),capture_output=True)
             self.assertEqual(result_ok.returncode,0,result_ok.stderr)
             self.assertIs(json.loads(result_ok.stdout)['delivery_ready'],True)
+            missing = next(k for k in record['observations'] if '历史完整性' in k)
+            record['observations'].pop(missing)
+            html.write_text(dump(record))
+            self.assertEqual(code(*gate),1)
+            record['observations'][missing]='pass'
+            html.write_text(dump(record))
             observed.write_text(dump(dict(snap,revision='old')))
             self.assertEqual(code(*gate),2)
             observed.write_text(dump(dict(snap,target='wrong')))

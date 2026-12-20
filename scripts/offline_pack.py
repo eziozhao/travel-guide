@@ -42,5 +42,7 @@ def archive(folder, files, create):
     with ZipFile(path) as z:
         need(sorted(z.namelist())==sorted(files),'离线包目录与本次清单不一致')
         for name,value in files.items():
+            if not name.isascii():
+                need(z.getinfo(name).flag_bits & 0x800,'离线包文件名缺少 UTF-8 标记 '+name)
             raw = value.encode('utf-8')
             need(z.getinfo(name).file_size==len(raw) and z.read(name)==raw,'离线包文件过期 '+name)

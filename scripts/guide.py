@@ -86,7 +86,7 @@ def run(args):
         check_maps(data, root)
     plan = build(data)
     report['counts'] = inspect(plan,data)
-    report['story_review'] = story_reviews(data['attractions'])
+    report['story_review'] = story_reviews(data['attractions'], data['guide'])
     for review in report['story_review']:
         for issue in review['errors']:
             message = f"{review['name']} · 科普{issue}"

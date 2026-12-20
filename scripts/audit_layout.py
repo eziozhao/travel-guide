@@ -1,4 +1,5 @@
 """Independent G318 invariants, structural diff and post-publication evidence checks."""
+from collections import Counter
 from copy import deepcopy
 import re
 from components import SPEC, need, string, rich
@@ -230,31 +231,89 @@ _STORY_CUES = {
 }
 
 
-def story_reviews(places):
+# These are editorial hints. A short title or repeated wording can be intentional.
+_GENERIC_TITLE = re.compile(
+    r'(?:这里|那里|它|这[里座处片条个些][^，。？]{0,4})?(?:的)?'
+    r'(?:历史(?:沿革|背景)?|前世今生|背后的故事|那些故事|自然风光|故事|'
+    r'人文历史|由来|文化|简介|概况|地理环境|景点介绍|'
+    r'发生了什么|经历了什么|有什么特别(?:之处)?|为何如此|为什么会这样|'
+    r'你知道吗|你不知道的事|答案揭晓|今昔对比|新的开始|最后的结局)')
+_VAGUE_SECTION = re.compile(
+    r'^(?:[一二两三四五六七八九十几数多]+(?:次|个|道|段|处|种)(?:变化|转折|位置|空间|范围|选择)|'
+    r'[^，。]{1,7}的(?:背后|故事|秘密|答案|变化|转折|任期|生意|不同)$|'
+    r'.{0,8}(?:有多老|属于哪里|说明什么|去了哪儿|从哪里开始)$)')
+_YEAR = re.compile(r'(?<!\d)(\d{4})年')
+
+
+def _subject(title):
+    return re.split(r'[｜|]',title,maxsplit=1)[-1].strip('。！？?!')
+
+
+def _opening(subject):
+    # Repeat an entire introductory clause, not just the word “为什么”.
+    first, *rest = re.split(r'[，,：:]',subject,maxsplit=1)
+    return first if rest and len(first)>=5 else ''
+
+
+def _title_hints(subject, body, label, section=False):
+    if len(subject)<3 or _GENERIC_TITLE.fullmatch(subject):
+        yield label+'未点明具体知识，请写出对象和事件或现象'
+    elif section and _VAGUE_SECTION.search(subject):
+        yield label+'可能含糊，请点明本节新增的事实或因果'
+    elif not section and re.match(r'(?:同一个地方|这里|那里|这个地方|这[座条个片]|一[座条个片]).{0,12}[，,]?(?:为何|为什么|怎么|怎样)',subject):
+        yield label+'以泛称开头，核对能否直接写出当地人物、事件或现象'
+    for year in sorted(set(_YEAR.findall(subject))):
+        if year not in body:
+            yield f'{label}提及{year}年，核对正文是否交代该年事件'
+
+
+def story_reviews(places, guide=None):
     """Inspect only the knowledge copy. Keep evidence and editorial decisions out of the published text."""
     def compact(value):
         return ''.join(plain(rich(value)).split())
 
     reviews = []
-    for place in places:
+    entries = list(places)
+    sight_count = len(entries)
+    if guide is not None:
+        entries.append(dict(name='路线导读',topic=guide['topic'],story=guide['story']))
+    subjects = [_subject(compact(item['topic'])) for item in entries]
+    repeats = Counter(subjects)
+    openings = Counter(map(_opening,subjects))
+    for idx,(place,subject) in enumerate(zip(entries,subjects)):
         paragraphs = [compact(p) for _, p in place['story']]
         size = sum(map(len, paragraphs))
-        hints, errors = [], []
+        hints = list(_title_hints(subject,' '.join(paragraphs),'折叠标题'))
+        errors = []
+        if subject==compact(place['name']):
+            hints.append('折叠标题只写了地名，请补具体知识点')
+        if repeats[subject]>1:
+            hints.append('去掉地名后题目重复，请核对各篇的当地特征')
+        opening = _opening(subject)
+        if opening and openings[opening]>=3:
+            hints.append(f'至少三篇以「{opening}」起句，请核对各篇主题')
         if re.search(r'怎么拍|如何拍|怎样.{0,4}看清|从哪.{0,4}看|哪里拍|怎么玩',place['topic']):
             hints.append('题目偏向游览或摄影，核对能否改问当地历史或形成过程')
-        if size < 240:
+        if size < 250 and idx < sight_count:
             hints.append('篇幅较短，核对是否讲清来龙去脉，不为字数补写')
+        if size > 450:
+            hints.append('篇幅较长，核对关联故事是否紧扣主题，删去重复内容')
+        heads = [compact(h) for h,_ in place['story']]
         practical = {compact(place[k]) for k in ('summary', 'photo_spot', 'entry', 'fees') if place.get(k)}
-        for index, ((heading, _), paragraph) in enumerate(zip(place['story'], paragraphs), 1):
+        for index, (head, paragraph) in enumerate(zip(heads, paragraphs), 1):
+            hints.extend(_title_hints(head.rstrip('。！？?!'),paragraph,f'第{index}节小标题「{head}」',section=True))
+            if head in heads[:index-1] or head.rstrip('。！？?!')==subject:
+                hints.append(f'第{index}节小标题重复，请写出本节新增的知识')
             if paragraph in paragraphs[:index-1]:
                 errors.append(f'第{index}节与前文整段重复')
             if paragraph in practical:
                 errors.append(f'第{index}节整段照搬简介或实用信息')
             for label, pattern in _STORY_CUES.items():
-                match = pattern.search(compact(heading) + ' ' + paragraph)
+                match = pattern.search(head + ' ' + paragraph)
                 if match:
                     hints.append(f'第{index}节核对{label}「{match.group()}」是否应移出科普')
-        reviews.append(dict(name=place['name'], topic=place['topic'], chars=size,
+        reviews.append(dict(name=place['name'], topic=place['topic'], headings=[plain(rich(h)) for h,_ in place['story']],
+                            chars=size,
                             hints=hints, errors=errors))
     return reviews
 
@@ -269,7 +328,10 @@ def ui_items(plan, html=False):
     for node in nodes:
         if node['type']=='tab':
             targets.extend('切换 '+plain(t['text']) for t in node['children'])
+        is_story = node['type']=='toggle' and node['text'][0].get('color')=='blue'
         if node.get('collapsible'):
+            if is_story:
+                targets.append('科普复核 · 标题独立性 · 收起时能辨主题 · '+plain(node['text']))
             targets.append('展开并收起 '+plain(node['text']))
         if node['type']=='embed':
             targets.append(('联网地图与外跳、离线截图及提示 ' if html else '地图与外跳 ')+node['caption'])
@@ -280,10 +342,12 @@ def ui_items(plan, html=False):
         if node['type']=='column_list' and len(node['children'])==2:
             title = next(n for n in walk(node) if n['type']=='sub_sub_header')
             targets.append('单景点实景季节与时段、一图一文、交替、窄屏归属、双折叠及正文色 '+plain(title['text']))
-            story = next(n for n in walk(node) if n['type']=='toggle' and
-                         n['text'][0].get('color')=='blue')
-            targets.append('科普复核 · 回答题目、核实两条当地知识、讲清历史或成因、分离实用提醒 · '
-                           +plain(story['text']))
+        if is_story:
+            topic = plain(node['text'])
+            for check in ('当地独特性 · 换地名不成立，实用提醒已分栏',
+                          '历史完整性 · 核对史事取舍、年代及传说与推断',
+                          '知识获得感 · 分节标题具体、正文答题，可复述两条有依据的知识'):
+                targets.append(f'科普复核 · {check} · {topic}')
         if node.get('component')=='sight_altitude':
             targets.append('核景点与局部海拔提示归属 '+node['text'][-1]['text'].strip())
         if local and node['type']=='sub_sub_header' and node.get('collapsible'):
