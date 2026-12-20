@@ -293,13 +293,12 @@ def story_reviews(places, guide=None):
 
     reviews = []
     entries = list(places)
-    sight_count = len(entries)
     if guide is not None:
         entries.append(dict(name='路线导读',topic=guide['topic'],story=guide['story']))
     subjects = [_subject(compact(item['topic'])) for item in entries]
     repeats = Counter(subjects)
     openings = Counter(map(_opening,subjects))
-    for idx,(place,subject) in enumerate(zip(entries,subjects)):
+    for place,subject in zip(entries,subjects):
         paragraphs = [compact(p) for _, p in place['story']]
         size = sum(map(len, paragraphs))
         hints = list(_title_hints(subject,' '.join(paragraphs),'折叠标题'))
@@ -313,8 +312,6 @@ def story_reviews(places, guide=None):
             hints.append(f'至少三篇以「{opening}」起句，请核对各篇主题')
         if re.search(r'怎么拍|如何拍|怎样.{0,4}看清|从哪.{0,4}看|哪里拍|怎么玩',place['topic']):
             hints.append('题目偏向游览或摄影，核对能否改问当地历史或形成过程')
-        if size < 250 and idx < sight_count:
-            hints.append('篇幅较短，核对是否讲清来龙去脉，不为字数补写')
         if size > 450:
             hints.append('篇幅较长，核对关联故事是否紧扣主题，删去重复内容')
         heads = [compact(h) for h,_ in place['story']]
@@ -371,7 +368,8 @@ def ui_items(plan, html=False):
             topic = plain(node['text'])
             for check in ('当地独特性 · 换地名不成立，实用提醒已分栏',
                           '历史完整性 · 核对史事取舍、年代及传说与推断',
-                          '知识获得感 · 分节标题具体、正文答题，可复述两条有依据的知识'):
+                          '知识获得感 · 分节标题具体、正文答题，可复述两条有依据的知识',
+                          '中文自然度与可读性 · 通读检查歧义、指代和因果，术语与数字有解释'):
                 targets.append(f'科普复核 · {check} · {topic}')
         if node.get('component')=='sight_altitude':
             targets.append('核景点与局部海拔提示归属 '+node['text'][-1]['text'].strip())

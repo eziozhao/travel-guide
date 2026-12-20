@@ -49,7 +49,7 @@ class TestG318(unittest.TestCase):
         self.assertEqual(inspect(self.plan,self.data),dict(tabs=3,folds=13,tables=15,images=4,maps=4,tasks=5))
         self.assertEqual({n['component'] for n in walk(self.plan) if n['type']=='table'},set(SPEC['tables'])-{'metrics_alt','altitudes','short_overview'})
         count = len(self.data['attractions'])
-        self.assertEqual(len(ui_items(self.plan)),42+4*(1+count)+count)
+        self.assertEqual(len(ui_items(self.plan)),42+5*(1+count)+count)
         photo_checks = [k for k in ui_items(self.plan) if '主图代表性' in k]
         self.assertEqual(len(photo_checks),count)
         for place in self.data['attractions']:
@@ -97,10 +97,11 @@ class TestG318(unittest.TestCase):
         snap = mock_snapshot(self.plan)
         checks = [k for k in snap['observations'] if '科普复核' in k]
         stories = [self.data['guide']] + self.data['attractions']
-        self.assertEqual(len(checks),4*len(stories))
+        self.assertEqual(len(checks),5*len(stories))
         for story in stories:
             items = [key for key in checks if key.endswith(story['topic'])]
-            self.assertEqual(len(items),4)
+            self.assertEqual(len(items),5)
+            self.assertEqual(sum("中文自然度与可读性" in key for key in items),1)
             self.assertTrue(all(key in ui_items(self.plan,True) for key in items))
             open_key=next(key for key in snap['observations'] if key.endswith('展开并收起 '+story['topic']))
             self.assertLess(int(items[0].split()[0]),int(open_key.split()[0]))
@@ -143,8 +144,20 @@ class TestG318(unittest.TestCase):
             place = dict(name='河湾',topic='河湾｜江水如何冲刷外岸？',
                          story=[['河床弯曲','甲'*130],['外岸侵蚀','乙'*(size-130)]])
             review = story_reviews([place])[0]
-            self.assertEqual(bool(review['hints']),size not in (250,450))
+            self.assertEqual(bool(review['hints']),size > 450)
             self.assertFalse(review['errors'])
+
+    def test_short_explanation_needs_readability_review_without_padding(self):
+        lake = self.data['attractions'][0]
+        lake.update(topic='乙湖｜北岸的湖滩为什么宽？', story=[
+            ['北岸地势平缓','湖水稍微退一点，北岸就会露出一大片浅滩。'],
+            ['南岸紧靠石壁','同样的水位变化，在南岸的石壁上只留下一道水痕。']])
+        report = story_reviews([lake])[0]
+        self.assertFalse(report['errors'] or report['hints'])
+        plan = build(self.data)
+        for html in (False, True):
+            self.assertTrue(any('中文自然度与可读性' in item and item.endswith(lake['topic'])
+                                for item in ui_items(plan,html)))
 
     def test_story_changes_stale_chinese_archive(self):
         from offline_pack import archive
