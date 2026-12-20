@@ -48,17 +48,25 @@ async function test() {
         color(document.querySelector('main>p'), teal);
         const route = document.querySelector('main > .tabs > [role=tabpanel]');
         const heads = [...route.querySelectorAll(':scope > h2')].map(e => e.textContent);
-        const full = heads[1] === '02　沿途海拔', movement = heads[1] === '02　每日移动强度';
-        const offset = full || movement ? 1 : 0;
-        expect(heads.length === 4+offset && heads[1+offset].endsWith('每日行程') &&
+        const both = heads[1] === '02　沿途海拔与驾驶强度';
+        const full = both || heads[1] === '02　沿途海拔';
+        const movement = both || ['02　每日移动强度','02　每日驾驶强度'].includes(heads[1]);
+        const offset = Number(full || movement);
+        const overview = heads[1+offset].endsWith('每日行程');
+        expect(heads.length === 3+offset+Number(overview) && heads.at(-1).endsWith('每日时间表') &&
                heads.every((s,i) => s.startsWith(String(i+1).padStart(2,'0')+'　')), 'Route sections');
-        expect(route.querySelectorAll(':scope > figure').length===1+offset, 'Optional chart');
+        expect(route.querySelectorAll(':scope > figure').length===1+offset+Number(both), 'Optional chart');
         const days = [...route.querySelectorAll(':scope > details')].filter(d=>d.querySelector('summary h3'));
         const dailyHeights = days.filter(d=>d.querySelector('table th:nth-child(3)')?.textContent==='当日最高点');
         const altTable = [...route.querySelectorAll(':scope > .scroll > table')].find(
           t=>t.rows[0].cells[1]?.textContent==='当日最高点');
-        expect(!!altTable===full,'Altitude table scope');
-        if (full) {
+        const summaries = [...route.querySelectorAll(':scope > .scroll > table')].filter(t=>t!==altTable);
+        expect(summaries.length===Number(overview) && (!overview ||
+          (summaries[0].rows.length===days.length+1 && [3,4].includes(summaries[0].rows[0].cells.length))), 'Overview');
+        expect(!altTable || full,'Altitude table scope');
+        if (full && !altTable) {
+          expect(dailyHeights.length===days.length, 'Elevation values retained');
+        } else if (full) {
           expect(altTable.rows.length===days.length+1 && dailyHeights.length===days.length, 'Dual heights');
           days.forEach((d,i)=>{
             const [date,peak,high,stay,night]=[...altTable.rows[i+1].cells].map(c=>c.textContent);

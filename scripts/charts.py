@@ -2,6 +2,7 @@
 import argparse
 import json
 import math
+from route_options import options, driving_rows
 from io import BytesIO
 from pathlib import Path
 from components import need, string
@@ -28,6 +29,9 @@ def validate(data):
     if trip['delivery']!='html':
         known(trip.get('notion_target'))
     decision = assess(data)
+    options(data, decision)
+    if 'driving_chart' in guide:
+        driving_rows(data)
     if needs_map(data):
         m = guide['route_map']
         need(m.get('style')=='geographic','公路行程须为地理图，禁用流程图和九宫格')
@@ -127,6 +131,72 @@ def profile_image(data,font):
     return img
 
 
+def driving_image(data, font):
+    cap, rows = driving_rows(data)
+    limit = max(cap or 0, max(r[3] or 0 for r in rows))
+    step = next(t for t in (1,2,5,10,15,20,30,45,60,90,120,180,240) if limit <= 6*t)
+    ticks = list(range(0,limit+1,step))
+    if ticks[-1] != limit:
+        if len(ticks)>1 and limit-ticks[-1] < step*0.75:
+            ticks.pop()
+        ticks.append(limit)
+    width, top, stride = 2048, 290, 86
+    end = 1750 if cap else 2002
+    bottom = top+len(rows)*stride-42
+    img, g, put = canvas(width,bottom+110,font)
+    def fmt(v):
+        return f'{v//60}:{v%60:02d}'
+    def x(v):
+        return 610+round(v*(end-945)/limit)
+    def bar(a,b,y,c):
+        if a<b:
+            g.rounded_rectangle((a,y-14,b,y+14),min(14,(b-a)//2),fill=c)
+    put(48,65,'每日驾驶强度',54)
+    put(48,141,'全车累计，含慢行。停车、游览与景区接驳另计。',33,MUTED)
+    for left, color, label in [(989,GREEN,'预计下限'),(1250,'#76bbaf','浮动时间')]:
+        bar(left,left+58,65,color)
+        put(left+77,65,label,33)
+    if cap:
+        put(width-46,65,'每日上限  '+fmt(cap),37,RUST,'rm')
+        put(width-46,141,'橙色表示余量不超过 10% 或预计超时',31,RUST,'rm')
+    else:
+        put(width-46,65,'未设驾驶上限',34,MUTED,'rm')
+    put(48,221,'日期',32,MUTED)
+    put(197,221,'当日行程',32,MUTED)
+    put(end,221,'预计用时（时:分）',31,MUTED,'rm')
+    if cap:
+        put(2002,221,'最少余量',31,MUTED,'rm')
+    for i,(when,label,lo,hi,remaining) in enumerate(rows):
+        y = top+i*stride
+        tight = cap and hi and remaining<=cap/10
+        if tight:
+            g.rounded_rectangle((24,y-39,width-24,y+39),12,fill='#faeade')
+        color = RUST if tight else GREEN
+        put(48,y,when[5:].replace('-','.'),36,INK if hi else MUTED)
+        put(197,y,label,36,INK if hi else MUTED,limit=380)
+        if not hi:
+            put(end,y,'无自驾',34,MUTED,'rm')
+            continue
+        bar(x(0),x(hi),y,'#eaaa77' if tight else '#76bbaf')
+        bar(x(0),x(lo),y,color)
+        put(end,y,fmt(lo) if hi==lo else fmt(lo)+' – '+fmt(hi),39,color,'rm',300)
+        if cap:
+            suffix = ('超 ' if remaining<0 else '')+fmt(abs(remaining))
+            put(2002,y,suffix,37,color,'rm')
+    for v in ticks:
+        put(x(v),221,fmt(v),31,MUTED,'mm')
+        for y in range(top-37,bottom,20):
+            g.line((x(v),y,x(v),y+8),RULE,2)
+    if cap:
+        for y in range(top-37,bottom,21):
+            g.line((x(cap),y,x(cap),y+11),RUST,4)
+    g.line((48,bottom+8,width-48,bottom+8),RULE,2)
+    note = ('最少余量按每日上限减去预计最长驾驶时间计算。换人驾驶仍累计计时。'
+            if cap else '横轴以本次最长预计车程为终点。图中时长为行程估算。')
+    put(48,bottom+57,note,32,MUTED)
+    return img
+
+
 def route_lanes(points):
     """Deduplicate consecutive visits and separate the two directions in pixels."""
     edges = dict.fromkeys(zip(points, points[1:]))
@@ -216,7 +286,7 @@ def route_image(data,font,base):
     return img
 
 
-def charts(data,root,write=False):
+def charts(data,root,write=False,reuse=False):
     decision = validate(data)
     guide = data['guide']
     drive = needs_map(data)
@@ -235,16 +305,24 @@ def charts(data,root,write=False):
         jobs['route_map'] = lambda: route_image(data,font,local(guide['route_map']['base']))
     if high:
         jobs['profile'] = lambda: profile_image(data,font)
+    if 'driving_chart' in guide:
+        jobs['driving_chart'] = lambda: driving_image(data,font)
     outputs = {}
     for k,draw in jobs.items():
         file = local(guide[k]['path'])
         need(file.suffix.lower()=='.png' and file not in outputs,'图表须使用独立 PNG 文件')
-        if write:
+        if write and not reuse:
             need(not file.exists(),'拒绝覆盖已有素材，请换新路径 '+file.name)
         buf = BytesIO()
         draw().save(buf,format='PNG')
-        outputs[file] = buf.getvalue()
+        if write and reuse and file.exists():
+            need(file.read_bytes()==buf.getvalue(),'已有图表与新数据不符，请换新路径 '+file.name)
+            outputs[file] = None
+        else:
+            outputs[file] = buf.getvalue()
     for file,raw in outputs.items():
+        if raw is None:
+            continue
         if write:
             with file.open('xb') as out:
                 out.write(raw)
@@ -256,5 +334,6 @@ if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('manifest',type=Path)
     parser.add_argument('--root',type=Path)
+    parser.add_argument('--reuse-identical',action='store_true',help='复用重绘后完全一致的图，拒绝覆盖旧图')
     args = parser.parse_args()
-    charts(json.loads(args.manifest.read_text(encoding='utf-8-sig')),args.root or args.manifest.parent,True)
+    charts(json.loads(args.manifest.read_text(encoding='utf-8-sig')),args.root or args.manifest.parent,True,args.reuse_identical)

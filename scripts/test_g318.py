@@ -47,7 +47,7 @@ class TestG318(unittest.TestCase):
         self.assertEqual(hashlib.sha256(dump(self.plan).encode()).hexdigest(),
                          'c963b6ecc9f158787e379b521cc6cb83e2950d71febc56c1b94445e36f391a05')
         self.assertEqual(inspect(self.plan,self.data),dict(tabs=3,folds=13,tables=15,images=4,maps=4,tasks=5))
-        self.assertEqual({n['component'] for n in walk(self.plan) if n['type']=='table'},set(SPEC['tables'])-{'metrics_alt','altitudes'})
+        self.assertEqual({n['component'] for n in walk(self.plan) if n['type']=='table'},set(SPEC['tables'])-{'metrics_alt','altitudes','short_overview'})
         # 42 layout/interaction checks plus four editorial checks per story.
         self.assertEqual(len(ui_items(self.plan)),42+4*(1+len(self.data['attractions'])))
         self.assertTrue(any('跨日比较' in item for item in ui_items(self.plan)))
@@ -208,6 +208,116 @@ class TestG318(unittest.TestCase):
                                legs=[],connection='班车',movement='两小时')
         data['days'][1].pop('driving_hours_range')
         return data
+
+    def test_dual_charts_and_table_choices(self):
+        from itertools import product
+        for drive, heights, mode in product((True,False),(True,False),('full','compact','none')):
+            with self.subTest(drive=drive,heights=heights,mode=mode):
+                d=self.mountain()
+                g=d['guide']
+                g.update(altitude_table=heights,compact_overview=mode=='compact',omit_overview=mode=='none')
+                if drive:
+                    g['driving_chart']=dict(path='time.png',caption='两日驾车时长')
+                plan=build(d)
+                inspect(plan,d)
+                items=list(walk(plan))
+                tables=[n['component'] for n in items if n['type']=='table']
+                self.assertEqual('altitudes' in tables,heights)
+                self.assertEqual('overview' in tables,mode=='full')
+                self.assertEqual('short_overview' in tables,mode=='compact')
+                self.assertEqual(tables.count('metrics_alt'),len(d['days']))
+                self.assertEqual(tables.count('timing'),1)
+                self.assertEqual([n['asset'] for n in items if n['type']=='image'][:2+int(drive)],
+                                 ['route.png','profile.png']+(['time.png'] if drive else []))
+                self.assertTrue(any('双序列' in x for x in ui_items(plan)))
+                if not heights:
+                    self.assertEqual(sum('核海拔图与 DAY' in x for x in ui_items(plan)),len(d['days']))
+
+    def test_driving_alone_and_invalid_combinations(self):
+        d=self.data
+        g=d['guide']
+        g['driving_chart']=dict(path='time.png',caption='每日驾驶时间')
+        with self.assertRaises(ValueError):
+            build(d)  # manual movement chart already present
+        g['profile']=dict(comparison='无',reason='沿湖低地无需比较海拔')
+        g['omit_overview']=True
+        plan=build(d)
+        inspect(plan,d)
+        self.assertIn('time.png',dump(plan))
+        self.assertNotIn('每日行程',dump(plan))
+        self.assertNotIn('altitudes',dump(plan))
+        for k,v in [('compact_overview',True),('omit_overview','false'),('driving_chart',None),
+                    ('driving_chart',dict(path='route.png',caption='冲突'))]:
+            bad=deepcopy(d)
+            bad['guide'][k]=v
+            with self.assertRaises(ValueError):
+                build(bad)
+        d['transport']['self_drive']=False
+        with self.assertRaises(ValueError):
+            build(d)
+        del g['driving_chart']
+        d['transport']['self_drive']=True
+        inspect(build(d),d)
+
+    def test_drive_minutes_and_missing_data(self):
+        from route_options import driving_rows
+        d=self.mountain()
+        d['trip']['max_drive_hours']=5
+        d['days'][0]['driving_hours_range']=[4,5+20/60]
+        cap,rows=driving_rows(d)
+        self.assertEqual(cap,300)
+        self.assertEqual(rows[0][2:],(240,320,-20))
+        self.assertEqual(rows[1][2:],(None,None,None))
+        with self.assertRaisesRegex(ValueError,'20 分钟'):
+            build(d)
+        del d['trip']['max_drive_hours']
+        self.assertIsNone(driving_rows(d)[0])
+        self.assertIsNone(driving_rows(d)[1][0][-1])
+        del d['days'][0]['driving_hours_range']
+        with self.assertRaises(ValueError):
+            driving_rows(d)
+
+    def test_drive_chart_reuse_and_recompute(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest('需要 Pillow')
+        font=Path(os.environ.get('GUIDE_FONT','/System/Library/Fonts/STHeiti Medium.ttc'))
+        if not font.is_file():
+            self.skipTest('需要中文字体')
+        d=self.mountain()
+        d['guide']['chart_font']=str(font)
+        with TemporaryDirectory() as folder:
+            root=Path(folder)
+            Image.linear_gradient('L').resize((800,900)).save(root/'terrain.png')
+            charts(d,root,True)
+            d['guide']['driving_chart']=dict(path='drive.png',caption='驾驶时间')
+            charts(d,root,True,reuse=True)
+            original=(root/'drive.png').read_bytes()
+            charts(d,root)
+            d['trip']['max_drive_hours']=6
+            with self.assertRaisesRegex(ValueError,'重绘不符'):
+                charts(d,root)
+            with self.assertRaisesRegex(ValueError,'不符'):
+                charts(d,root,True,reuse=True)
+            self.assertEqual((root/'drive.png').read_bytes(),original)
+
+    def test_partial_edit_is_not_delivery(self):
+        from check_edit import compare
+        target='a'*32
+        before=dict(id=target,cover=None,text=f'<page url="https://app.notion.com/p/{target}"><content>表格\n04 景点\n- [x] 相机</content></page>')
+        edits=[dict(old_str='表格\n04 景点',new_str='03 景点')]
+        after=dict(before,text=before['text'].replace('表格\n04 景点','03 景点'))
+        result=compare(before,after,edits,target)
+        self.assertTrue(result['content_matches'])
+        self.assertFalse(result['delivery_ready'])
+        self.assertFalse(result['cover_present'])
+        for bad in (before,dict(after,id='b'*32),dict(after,truncated=True),dict(after,cover='new'),
+                    dict(after,text=after['text'].replace('[x]','[ ]'))):
+            with self.assertRaises(ValueError):
+                compare(before,bad,edits,target)
+        with self.assertRaises(ValueError):
+            compare(before,after,edits+edits,target)
 
     def test_profile(self):
         data = self.mountain()

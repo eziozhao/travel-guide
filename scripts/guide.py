@@ -3,6 +3,7 @@
 import argparse
 from hashlib import sha256
 from charts import charts
+from route_options import options
 from route_media import check_maps, offline_required
 from offline_pack import exports, archive
 from zipfile import BadZipFile
@@ -82,6 +83,9 @@ def run(args):
     decision = assess(data)
     report['profile'] = dict(scope=decision.scope,kind=decision.kind,trigger=decision.trigger,
                              dates=list(decision.rows))
+    choice = options(data, decision)
+    report['route_layout'] = dict(overview=choice.overview, altitude_table=choice.heights,
+                                  charts=list(choice.images))
     if not demo:
         check_maps(data, root)
     plan = build(data)

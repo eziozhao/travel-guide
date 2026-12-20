@@ -20,6 +20,7 @@ def check_maps(data, root):
     excluded = {p['path'] for a in data['attractions'] for p in a['images']}
     excluded.update([data['guide']['cover'], data['guide']['route_map']['path'],
                      data['guide'].get('profile',{}).get('path')])
+    excluded.add(data['guide'].get('driving_chart',{}).get('path'))
     root = Path(root).resolve()
     for i, leg in enumerate(legs(data), 1):
         label = f'N{i:02d} '

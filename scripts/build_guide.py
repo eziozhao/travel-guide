@@ -2,6 +2,7 @@
 """Generate and check a G318 layout from an extended travel manifest."""
 import datetime as dt
 from charts import validate
+from route_options import options, minutes
 from contingencies import review, photo_context
 from urllib.parse import urlsplit, parse_qs
 from decimal import Decimal
@@ -75,7 +76,8 @@ def prepare(data):
             low, high = [round(h*60) for h in hours]
             need(d['minutes_total'] <= high, d['date']+' 导航时间超出计划上限')
             if 'max_drive_hours' in trip:
-                need(hours[1] <= trip['max_drive_hours'], d['date']+' 超出驾驶限制')
+                cap = minutes(trip['max_drive_hours'])
+                need(hours[1] <= trip['max_drive_hours'], d['date']+f' 超出驾驶限制约 {high-cap} 分钟，请调整路线')
             d['planned'] = duration(low) + ('—'+duration(high) if high != low else '')
         else:
             d['planned'] = string(d['movement'])
@@ -93,28 +95,37 @@ def time_headers(days):
 def route_tab(data, days, decision):
     lay, places = data['guide'], data['attractions']
     drive = any(d.get('driving_hours_range') for d in days)
-    profile = lay['profile']
+    choice = options(data, decision)
     section_names = [s.format(count=len(places)) for s in SPEC['tabs'][0][2]]
-    if decision.kind=='省略':
+    if choice.overview == 'none':
+        section_names.remove('每日行程')
+    if choice.images:
+        section_names[1] = choice.title
+    else:
         section_names.pop(1)
-    elif decision.kind=='移动强度':
-        section_names[1] = '每日移动强度'
     titles = iter(heading(i,s) for i,s in enumerate(section_names,1))
     overview_headers = time_headers(days)
     if overview_headers:
         overview_headers[1] = '交通与游览安排'
     out = [next(titles), image(lay['route_map']),
            callout('🚙' if drive else '🚆','teal', text(lay['constraint']))]
-    if decision.kind!='省略':
-        out.extend([next(titles), image(profile)])
-    if decision.scope=='全程':
+    if choice.images:
+        out.append(next(titles))
+        out.extend(image(lay[k]) for k in choice.images)
+    if choice.heights:
         out.append(table('altitudes',list(decision.rows.values())))
+    if choice.overview == 'compact':
+        rows = [[d['date'][5:].replace('-','.'), d.get('overview',d['route']),
+                 d.get('overnight','—')] for d in days]
+        out += [next(titles), table('short_overview',rows)]
+    elif choice.overview == 'full':
+        out += [next(titles),
+                table('overview', [[date(d['date']), d.get('overview',d['route']),
+                                    d.get('overnight','到家'), d['planned']] for d in days],
+                      highlights={i:d.get('highlight') for i,d in enumerate(days,1)},
+                      replace=overview_headers),
+                text(span(lay['legend'], color='gray'))]
     out += [next(titles),
-           table('overview', [[date(d['date']), d.get('overview',d['route']),
-                               d.get('overnight','到家'), d['planned']] for d in days],
-                 highlights={i:d.get('highlight') for i,d in enumerate(days,1)},
-                 replace=overview_headers),
-           text(span(lay['legend'], color='gray')), next(titles),
            text(span('展开蓝色标题看景点科普，入口、导航和费用在各景点下方。',color='gray')),
            knowledge(lay['topic'], lay['story'])]
     for i,a in enumerate(places,1):

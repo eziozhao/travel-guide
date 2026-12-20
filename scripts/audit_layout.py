@@ -4,6 +4,7 @@ from copy import deepcopy
 import re
 from components import SPEC, need, string, rich
 from elevation import assess
+from route_options import options
 from notion_snapshot import extract, merged
 from notion_markdown import extract_fetch
 
@@ -22,8 +23,7 @@ def plain(spans):
 def inspect(plan, data):
     """Check the produced tree against invariants independent of the builder."""
     decision = assess(data)
-    full = decision.scope=='全程'
-    has_chart = decision.kind!='省略'
+    choice = options(data, decision)
     top = plan['children']
     need(plan['version']==SPEC['version'] and plan['full_width'] is True, '页面版本或全宽错误')
     need([n['type'] for n in top]==['text','column_list','text','tab'], '首屏结构错误')
@@ -40,16 +40,20 @@ def inspect(plan, data):
         heads = [n for n in tab['children'] if n['type']=='sub_header' and not n.get('collapsible')]
         if i==0:
             sections = [v.format(count=len(data['attractions'])) for v in sections]
-            if not has_chart:
+            if choice.overview=='none':
+                sections.remove('每日行程')
+            if choice.images:
+                sections[1] = choice.title
+            else:
                 del sections[1]
-            elif not full:
-                sections[1] = '每日移动强度'
             need([plain(h['text'][1:]) for h in heads]==['　'+s for s in sections],
                  '路线章节缺失、多余或错序')
-            if has_chart:
-                chart = route[route.index(heads[1])+1]
-                need(chart['type']=='image' and chart['caption']==data['guide']['profile']['caption'],
-                     '附图位置或说明不符')
+            if choice.images:
+                start = route.index(heads[1])+1
+                for j,key in enumerate(choice.images):
+                    chart,ref = route[start+j],data['guide'][key]
+                    need(chart['type']=='image' and chart['asset']==ref['path'] and chart['caption']==ref['caption'],
+                         '附图位置或说明不符 '+key)
         need(len(heads)==len(sections), name+' 章节数量不符')
         for j,h in enumerate(heads,1):
             need(h['text'][0]=={'text':f'{j:02d}','color':'teal'} and h['text'][1]['text'].startswith('　')
@@ -108,7 +112,7 @@ def inspect(plan, data):
     nodes = list(walk(plan))
     need(all('color' not in n for n in nodes if n is not top[0]),'禁止整块颜色覆盖正文')
     photos = [n['asset'] for n in nodes if n['type']=='image' and n.get('component')!='route_capture']
-    paths = ['route_map','profile'] if has_chart else ['route_map']
+    paths = ['route_map',*choice.images]
     need(photos==[data['guide'][k]['path'] for k in paths]+
          [p['path'] for a in sights for p in a['images']], '图片与底稿顺序不符')
     tables = [n for n in nodes if n['type']=='table']
@@ -122,10 +126,19 @@ def inspect(plan, data):
         need(len(found)==1,key+' 表格缺失或重复')
         return found[0]['children'][1:]
     dates = [d['date'] for d in days]
-    for k in ('overview','timing'):
+    keys = [t['component'] for t in tables if t['component'] in ('short_overview','overview')]
+    need(keys=={'none':[], 'compact':['short_overview'], 'full':['overview']}[choice.overview],
+         '每日行程表与版式选择不符')
+    if choice.overview=='compact':
+        rows = table('short_overview')
+        expected = [[d['date'][5:].replace('-','.'),d.get('overview',' → '.join(d['route'])),
+                     d.get('overnight','—')] for d in days]
+        need([[plain(c) for c in row['cells']] for row in rows]==expected
+             and all('background' not in row for row in rows),'简表的日期、路线、住宿或底色不符')
+    for k in (('overview','timing') if choice.overview=='full' else ('timing',)):
         need([r['cells'][0][0]['date'] for r in table(k)]==dates,k+' 日期不一致')
-    if not full:
-        need(not any(t['component']=='altitudes' for t in tables),'局部或无海拔时不生成全程海拔表')
+    if not choice.heights:
+        need(not any(t['component']=='altitudes' for t in tables),'此版式不生成海拔表')
     else:
         heights = list(decision.rows.values())
         need([r['cells'] for r in table('altitudes')]==[[rich(s) for s in row] for row in heights],
@@ -322,7 +335,12 @@ def ui_items(plan, html=False):
     """Produce stable test names even for duplicate toggle titles."""
     targets = []
     nodes = list(walk(plan))
-    full = any(n.get('component')=='altitudes' for n in nodes)
+    titles = {plain(n['text']) for n in nodes if n['type']=='sub_header'}
+    full = bool(titles & {'02　沿途海拔','02　沿途海拔与驾驶强度'})
+    drive = bool(titles & {'02　每日驾驶强度','02　沿途海拔与驾驶强度'})
+    has_heights = any(n.get('component')=='altitudes' for n in nodes)
+    if drive:
+        targets.append('驾驶图逐日核对区间、非自驾日、驾驶上限与余量，改线后已重算')
     local = not full and any(n.get('component')=='altitude_note' for n in nodes)
     movement = any(n['type']=='sub_header' and plain(n['text'])=='02　每日移动强度' for n in nodes)
     for node in nodes:
@@ -356,6 +374,11 @@ def ui_items(plan, html=False):
                 high,night = parts[0]['children'][1]['cells'][2:4]
                 targets.append('核局部 DAY、主线来源、夜宿与活动提示 '+' · '.join(
                     [node['text'][-1]['date'],plain(high),plain(night),plain(parts[1]['text'])]))
+        if (full and not has_heights and node['type']=='sub_sub_header' and node.get('collapsible')
+                and node.get('children') and node['children'][0].get('component')=='metrics_alt'):
+            row = node['children'][0]['children'][1]
+            targets.append('核海拔图与 DAY、最高点、夜宿来源 '+node['text'][-1]['date']+' · '+
+                           ' · '.join(plain(c) for c in row['cells'][2:4]))
         if full and node.get('component')=='altitude_note':
             targets.append('核全程海拔对应 DAY 活动提示 '+plain(node['text']))
         if node.get('component')=='altitudes':
@@ -371,8 +394,10 @@ def ui_items(plan, html=False):
     else:
         targets.append('仅相关日期保留局部海拔，未生成全程图表' if local else
                        '已核实全程无需海拔提示，无多余图表或海拔指标')
-        targets.append('移动强度确有比较价值，逐日数值、单位与时间表一致' if movement else
-                       '无需移动强度图，路线页 01–04 连号，无空章、占位或多余附件')
+        if not drive:
+            series = '01–04' if '02　每日行程' in titles else '01–03'
+            targets.append('移动强度确有比较价值，逐日数值、单位与时间表一致' if movement else
+                           f'无需移动强度图，路线页 {series} 连号，无空章、占位或多余附件')
     targets.extend(['封面加载','清单勾选与还原','窄屏布局','刷新并还原首屏'])
     if html:
         targets.append('断网打开 offline.zip 内的 offline.html，逐段核实截图、时间里程与导航清单')
