@@ -286,6 +286,37 @@ def _title_hints(subject, body, label, section=False):
             yield f'{label}提及{year}年，核对正文是否交代该年事件'
 
 
+# Apply only to reader-facing knowledge text. Ambiguous indirect clauses need a human.
+_QUESTION_WORD = re.compile(
+    r'为什么|为何|怎么|怎样|如何|(?<!任)何(?:时|处|以)|哪(?:里|儿|年|种|条|座|个|一|片|段|些|天|边|方|处|位)|'
+    r'什么|谁|多少|几时|有多(?:深|宽|长|高|大|厚|远|久)|是否|能否|是不是|有没有|难道|岂(?:能|不)|'
+    r'几(?:年|米|座|个|层|条|公里)$')
+_INDIRECT = re.compile(
+    r'无论|不论|不管|无须|不知|没有什么|没什么|没怎么|不怎么|难以判断|无法判断|取决于|解释了|记录了|展示了|揭示了|研究了|说明了|了解|尚不清楚|'
+    r'仍不清楚|无法确定|难以确定|要看|还得|尚无定论|并不|至今|没有人|很难|都|也不|几乎没怎么')
+
+
+def _check_statement(value, label, hints, errors):
+    if re.search(r'[？?]', value):
+        errors.append(label+'含问号，请改为陈述句')
+        return
+    for sentence in re.split(r'[。！!；;]',value):
+        sentence=sentence.rstrip('”’」』）')
+        if not sentence:
+            continue
+        if sentence.endswith(('吗','呢')):
+            errors.append(label+'疑似无问号的提问，请直接陈述')
+            return
+        marker=_QUESTION_WORD.search(sentence)
+        if not marker:
+            continue
+        if (marker[0] not in ('难道','岂能','岂不') and _INDIRECT.search(sentence)) or re.search(r'几(?:年|米|座|个|层|条|公里)$',marker[0]):
+            hints.append(label+'核读「'+marker[0]+'」所在句，确认是陈述而非提问')
+        else:
+            errors.append(label+'疑似无问号的提问「'+marker[0]+'」，请直接陈述')
+            return
+
+
 def story_reviews(places, guide=None):
     """Inspect only the knowledge copy. Keep evidence and editorial decisions out of the published text."""
     def compact(value):
@@ -303,6 +334,7 @@ def story_reviews(places, guide=None):
         size = sum(map(len, paragraphs))
         hints = list(_title_hints(subject,' '.join(paragraphs),'折叠标题'))
         errors = []
+        _check_statement(compact(place['topic']),'折叠标题',hints,errors)
         if subject==compact(place['name']):
             hints.append('折叠标题只写了地名，请补具体知识点')
         if repeats[subject]>1:
@@ -317,6 +349,8 @@ def story_reviews(places, guide=None):
         heads = [compact(h) for h,_ in place['story']]
         practical = {compact(place[k]) for k in ('summary', 'photo_spot', 'entry', 'fees') if place.get(k)}
         for index, (head, paragraph) in enumerate(zip(heads, paragraphs), 1):
+            _check_statement(head,f'第{index}节小标题',hints,errors)
+            _check_statement(paragraph,f'第{index}节正文',hints,errors)
             hints.extend(_title_hints(head.rstrip('。！？?!'),paragraph,f'第{index}节小标题「{head}」',section=True))
             if head in heads[:index-1] or head.rstrip('。！？?!')==subject:
                 hints.append(f'第{index}节小标题重复，请写出本节新增的知识')
@@ -369,7 +403,7 @@ def ui_items(plan, html=False):
             for check in ('当地独特性 · 换地名不成立，实用提醒已分栏',
                           '历史完整性 · 核对史事取舍、年代及传说与推断',
                           '知识获得感 · 分节标题具体、正文答题，可复述两条有依据的知识',
-                          '中文自然度与可读性 · 通读检查歧义、指代和因果，术语与数字有解释'):
+                          '中文自然度与可读性 · 两级标题和正文无提问，通读检查歧义、指代、因果及术语和数字'):
                 targets.append(f'科普复核 · {check} · {topic}')
         if node.get('component')=='sight_altitude':
             targets.append('核景点与局部海拔提示归属 '+node['text'][-1]['text'].strip())

@@ -45,7 +45,7 @@ class TestG318(unittest.TestCase):
 
     def test_golden(self):
         self.assertEqual(hashlib.sha256(dump(self.plan).encode()).hexdigest(),
-                         'c963b6ecc9f158787e379b521cc6cb83e2950d71febc56c1b94445e36f391a05')
+                         '94f3e67db8cbcd59d9c2fb347e4b8fc1167f3826740a50b71b77d6485e5f8f12')
         self.assertEqual(inspect(self.plan,self.data),dict(tabs=3,folds=13,tables=15,images=4,maps=4,tasks=5))
         self.assertEqual({n['component'] for n in walk(self.plan) if n['type']=='table'},set(SPEC['tables'])-{'metrics_alt','altitudes','short_overview'})
         count = len(self.data['attractions'])
@@ -113,14 +113,40 @@ class TestG318(unittest.TestCase):
                 snap['observations'][item]='pass'
         self.assertFalse(published(self.plan,snap,'unit-test'))
 
+    def test_no_direct_questions_in_knowledge(self):
+        for q in ('为什么会涨水','水从哪里来','河水如何进湖','冰川怎样造湖','风为何能搬沙',
+                  '这条路是哪年通车的','湖水到底有多深','难道这里一直都是湖','会融化吗','雪山呢','是铁锈吗？','古道?'):
+            with self.subTest(question=q):
+                lake=deepcopy(self.data['attractions'][0])
+                guide=deepcopy(self.data['guide'])
+                guide['topic']='乙湖｜'+q
+                lake['story'][0][0]=q
+                lake['story'][1][1]=['晴天。',{'text':q,'bold':True},'。接下来的解释。']
+                place,lead=story_reviews([lake],guide)
+                self.assertEqual(len(lead['errors']),1)
+                self.assertIn('折叠标题',lead['errors'][0])
+                self.assertEqual(len(place['errors']),2)
+                self.assertIn('第1节小标题',place['errors'][0])
+                self.assertIn('第2节正文',place['errors'][1])
+
+    def test_indirect_language_and_logistics(self):
+        lake=self.data['attractions'][0]
+        lake['entry']='入口在哪里？'
+        lake['story'][0][1]=[{'text':'测量记录','link':'https://example.invalid/a?b=c'},
+                             '展示了水位如何变化。无论水有多深，水面都能反光。']
+        lake['story'][1][1]='谷底的浅水只有几厘米深。附近的石桥一直没怎么变。'
+        result=story_reviews([lake])[0]
+        self.assertFalse(result['errors'])
+        self.assertTrue(any('核读' in note for note in result['hints']))
+
     def test_collapsed_title_and_section_review(self):
         lake,lane = self.data['attractions']
         guide = self.data['guide']
         initial = story_reviews([lake,lane],guide)
         self.assertEqual(len(initial),3)
         self.assertTrue(all(not r['hints'] and not r['errors'] for r in initial))
-        guide['topic']='乙湖｜这里有什么特别之处？'
-        lane['topic']='乙镇老街｜1892 年的火灾改变了哪些商铺？'
+        guide['topic']='乙湖｜这里的故事'
+        lane['topic']='乙镇老街｜1892 年火灾后的粮行重建'
         lake['story'][1][0]='两次变化，相隔十年'
         report = story_reviews([lake,lane],guide)
         self.assertTrue(all(r['hints'] and not r['errors'] for r in report))
@@ -141,7 +167,7 @@ class TestG318(unittest.TestCase):
         self.assertTrue(r[0]['hints'] and r[1]['hints'])
         self.assertFalse(r[2]['hints'])
         for size in (249,250,450,451):
-            place = dict(name='河湾',topic='河湾｜江水如何冲刷外岸？',
+            place = dict(name='河湾',topic='河湾｜江水冲刷外岸',
                          story=[['河床弯曲','甲'*130],['外岸侵蚀','乙'*(size-130)]])
             review = story_reviews([place])[0]
             self.assertEqual(bool(review['hints']),size > 450)
@@ -149,7 +175,7 @@ class TestG318(unittest.TestCase):
 
     def test_short_explanation_needs_readability_review_without_padding(self):
         lake = self.data['attractions'][0]
-        lake.update(topic='乙湖｜北岸的湖滩为什么宽？', story=[
+        lake.update(topic='乙湖｜北岸宽阔的湖滩', story=[
             ['北岸地势平缓','湖水稍微退一点，北岸就会露出一大片浅滩。'],
             ['南岸紧靠石壁','同样的水位变化，在南岸的石壁上只留下一道水痕。']])
         report = story_reviews([lake])[0]
