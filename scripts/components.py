@@ -12,6 +12,12 @@ def need(cond, message):
         raise ValueError(message)
 
 
+def show_credits(data):
+    enabled = data['guide'].get('show_credits', False)
+    need(type(enabled) is bool, 'guide.show_credits 必须是布尔值')
+    return enabled
+
+
 def string(value):
     need(isinstance(value, str) and value.strip(), '缺少文字或类型错误')
     return value
@@ -160,7 +166,7 @@ def checklist(items):
     return result
 
 
-def leg_map(leg):
+def leg_map(leg, credits):
     url = web(leg['url'])
     frame = block('embed', url=url, height=SPEC['map_height'], caption=leg['pair'])
     link = text([span('在'+leg.get('provider','百度地图')+'打开 ↗', link=url),
@@ -169,20 +175,20 @@ def leg_map(leg):
         need(not leg.get('blocked'), '预览受阻须补真实地图截图')
         return [frame,link]
     shot = leg['screenshot']
-    caption = leg['pair']+'　·　'+string(shot['credit'])
+    caption = leg['pair']+('　·　'+string(shot['credit']) if credits else '')
     photo = block('image',asset=string(shot['path']),caption=caption,component='route_capture')
     if leg.get('blocked'):
         return [photo, link, text(span('在线预览受限 · '+string(leg['blocked']),color='gray'))]
     return [frame,link,fold('查看备用地图截图 · '+leg['pair'],[photo],component='map_backup')]
 
 
-def map_group(group):
+def map_group(group, credits):
     legs = group['legs']
     result = [text(span(group['route'], bold=True)), text(group['note'])]
     if len(legs) == 1:
-        result.extend(leg_map(legs[0]))
+        result.extend(leg_map(legs[0], credits))
     elif legs:
-        result.append(tabs([(None, leg['pair'], leg_map(leg)) for leg in legs]))
+        result.append(tabs([(None, leg['pair'], leg_map(leg, credits)) for leg in legs]))
     else:
         result.append(text(group['connection']))
     return None, group['label'], result

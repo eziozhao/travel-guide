@@ -3,7 +3,7 @@ import csv
 from io import StringIO
 from zipfile import ZipFile, ZIP_DEFLATED
 from render_html import render
-from components import need
+from components import need, show_credits
 from route_media import offline_required
 
 
@@ -21,12 +21,14 @@ def exports(data, plan, root):
         for leg in group['legs']:
             nav.append([f'N{len(nav):02d}',group.get('date') or group['label'],leg['from'],leg['to'],
                         leg['km'],leg['minutes'],leg['roads'],leg['url'],leg.get('screenshot',{}).get('credit','')])
-    out = {'navigation.csv':sheet(nav)}
+    credits = show_credits(data)
+    out = {'navigation.csv':sheet(nav if credits else [row[:-1] for row in nav])}
     if offline_required(data):
         out['offline.html'] = render(plan,root,offline=True)
         need('<iframe' not in out['offline.html'] and
              out['offline.html'].count('<figure class="route-capture">')==len(nav)-1,
              '离线路段与静态地图数量不符')
+    if credits and offline_required(data):
         out['photos.csv'] = sheet([['地点','图注','作者','出处','许可','季节','时段']]+[
             [p['name'],im['caption'],im['credit'],im['source_url'],im['rights'],
              im.get('season',''),im.get('period','')] for p in data['attractions'] for im in p['images']])

@@ -16,9 +16,12 @@ python3 -B scripts/guide.py check "$M" "$O" --root "$A"
 
 - [g318.json](../assets/g318.json) 定义版本、四个页签及章节顺序、两组四栏、景点宽度、地图高度和 各类表格。见 [版式细则](notion-layout.md)。[组件库](../scripts/components.py) 实现图文、日期、标题、折叠、卡片、表格、地图和待办。[组装器](../scripts/build_guide.py) 按行程天数、景点与路段实例化，不复制过往页面内容。
 - `build` 先运行 [数据审计](manifest.md) 和 [结构审计](../scripts/audit_layout.py)，生成 `layout.json`、`guide.html` 和全为 pending 的 `ui-checks.json` 及各交付目标的 `*-review.template.json`，写后重新读取校验。禁止覆盖已有目录。换版使用新目录。
-- `layout.json` 是区块层级和样式的计划，不能直接作为 Notion 写入请求。`guide.html` 内嵌图片，默认展开在线地图，交互和外跳需联网。正式构建生成 navigation.csv，HTML 或附离线包另生成 offline.html、photos.csv 和 offline.zip。`check` 会从原始底稿与素材重新生成并比对全部生成文件。任何人修改成品都需回到相应数据更新后再生成。实际核验记录另存，禁止改写原始清单。
+- `layout.json` 是区块层级和样式的计划，不能直接作为 Notion 写入请求。`guide.html` 内嵌图片，默认展开在线地图，交互和外跳需联网。正式构建生成 navigation.csv，HTML 或附离线包另生成 offline.html 和 offline.zip，开启署名时另含 photos.csv。`check` 会从原始底稿与素材重新生成并比对全部生成文件。任何人修改成品都需回到相应数据更新后再生成。实际核验记录另存，禁止改写原始清单。
 - 返回 0 表示当前阶段通过，仍需查看 warnings。1 表示数据、输出或回读不符。2 表示输入、结构或文件操作失败。检查路径使用从 0 开始的下标。失败后定位第一处差异，修复、重建、复验。不得通过删检查、伪造状态或自动更新样例基线消除失败。
 - build 允许景点实景待核验，导航截图必须看图后再构建。正式 check 要求每张景点照片实际看图后 visual_verified 为 true，尚未上传时 display_verified 可保持 false。成品实际加载后更新对应目标的 display_verified。HTML 阶段检查运行 `python3 -B scripts/guide.py check "$M" "$O" --root "$A" --final`，并按清单实测。不同目标分别记录显示结果。全程禁止代替用户下单、提交预约或改动未经授权的页面。
+
+- 新建底稿默认 `guide.show_credits=false`。只接受布尔值，续改沿用已选值。默认省去摄影署名折叠、截图旁重复的署名、导航表署名列和离线署名清单。保留底稿中的图源与许可、地图原生标识。若图片要求公开署名，优先换用符合展示要求的图片。只有明确需要展示时才设为 true。标准测试样例显式开启以覆盖该功能，新行程不沿用测试值。
+- 每景单独验收「主图代表性」，按[选图与记录](notion-layout.md#选图与记录)在实测记录中写明画面特征、候选比较和对应的科普问题。程序只核对是否完成记录，实际代表性由看图判断。
 
 ## 科普复核
 

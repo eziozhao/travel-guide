@@ -48,8 +48,12 @@ class TestG318(unittest.TestCase):
                          'c963b6ecc9f158787e379b521cc6cb83e2950d71febc56c1b94445e36f391a05')
         self.assertEqual(inspect(self.plan,self.data),dict(tabs=3,folds=13,tables=15,images=4,maps=4,tasks=5))
         self.assertEqual({n['component'] for n in walk(self.plan) if n['type']=='table'},set(SPEC['tables'])-{'metrics_alt','altitudes','short_overview'})
-        # 42 layout/interaction checks plus four editorial checks per story.
-        self.assertEqual(len(ui_items(self.plan)),42+4*(1+len(self.data['attractions'])))
+        count = len(self.data['attractions'])
+        self.assertEqual(len(ui_items(self.plan)),42+4*(1+count)+count)
+        photo_checks = [k for k in ui_items(self.plan) if '主图代表性' in k]
+        self.assertEqual(len(photo_checks),count)
+        for place in self.data['attractions']:
+            self.assertTrue(any(place['name'] in k for k in photo_checks))
         self.assertTrue(any('跨日比较' in item for item in ui_items(self.plan)))
 
     def test_story_scope(self):

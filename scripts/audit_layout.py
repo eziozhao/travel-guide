@@ -2,7 +2,7 @@
 from collections import Counter
 from copy import deepcopy
 import re
-from components import SPEC, need, string, rich
+from components import SPEC, need, string, rich, show_credits
 from elevation import assess
 from route_options import options
 from notion_snapshot import extract, merged
@@ -67,6 +67,11 @@ def inspect(plan, data):
             need(col['type']=='column' and col['ratio']==.25 and card['type']=='callout' and
                  card['background']==bg and card['icon']==icon, key+' 卡片位置或配色不符')
     days, sights = data['days'], data['attractions']
+    credits = show_credits(data)
+    credit_groups = [n for n in walk(plan) if n['type']=='toggle' and plain(n['text'])=='实景摄影与署名']
+    need(len(credit_groups)==int(credits), '摄影署名折叠与展示设置不符')
+    if credits:
+        need(len(credit_groups[0]['children'])==sum(len(a['images']) for a in sights),'摄影署名条目不完整')
     def dark(node):
         return 'color' not in node and all('color' not in s for s in node.get('text',[]))
     def knowledge(node):
@@ -203,7 +208,8 @@ def inspect(plan, data):
             if leg.get('screenshot') or leg.get('blocked'):
                 shot = leg['screenshot']
                 need(photo.get('component')=='route_capture' and photo['type']=='image' and
-                     photo['asset']==shot['path'] and shot['credit'] in photo['caption'],'缺少对应地图截图或署名')
+                     photo['asset']==shot['path'] and photo['caption']==leg['from']+' → '+leg['to']+
+                     ('　·　'+shot['credit'] if credits else ''),'地图截图或图注与展示设置不符')
             urls.append(leg['url'])
     if urls:
         need([(plain(r['cells'][0]),r['cells'][-1][0]['link']) for r in table('log')]==
@@ -359,6 +365,7 @@ def ui_items(plan, html=False):
                 targets.append('人工核实截图底图、地名道路、两端和完整行驶路线、署名与外跳方向 '+node['caption'])
         if node['type']=='column_list' and len(node['children'])==2:
             title = next(n for n in walk(node) if n['type']=='sub_sub_header')
+            targets.append('主图代表性 · 对比候选，指出最能识别本景的特征，核对科普与画面及证据相符 · '+plain(title['text']))
             targets.append('单景点实景季节与时段、一图一文、交替、窄屏归属、双折叠及正文色 '+plain(title['text']))
         if is_story:
             topic = plain(node['text'])

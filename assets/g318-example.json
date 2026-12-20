@@ -3,6 +3,7 @@
   "trip": {"delivery":"html","destination":"示例湖区","start_date":"2030-05-01","end_date":"2030-05-02","travelers":2,"rooms_per_night":2,"currency":"CNY","room_night_cap":450,"max_drive_hours":4},
   "guide": {
     "title":"湖岸与山林 · 两日自驾","icon":"🌲","theme":"湖区漫行","route":"甲城 → 乙湖 → 甲城",
+    "show_credits":true,
     "cover":"cover.jpg","nights":"1 晚 · 每晚 2 间",
     "metrics":[["180 公里","往返自驾"],["5 公里","首日步行"],["4 小时","每日驾驶上限"]],
     "intro":"第一天从北岸沿水走到林边，傍晚住在湖畔。第二天从南岸返程，遇雨改走老街。所有地点、价格和链接均为虚构示例。",

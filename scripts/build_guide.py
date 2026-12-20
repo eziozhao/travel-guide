@@ -9,7 +9,7 @@ from decimal import Decimal
 
 from components import (SPEC, block, callout, cards, checklist, date, fold, chapter,
                         heading, image, knowledge, rich, label, map_group, need, sight, span, string,
-                        table, tabs, text, web)
+                        table, tabs, text, web, show_credits)
 
 
 def duration(minutes):
@@ -132,9 +132,11 @@ def route_tab(data, days, decision):
         if i>1:
             out.append(block('divider'))
         out.extend(sight(a,i,decision.sight_notes.get(a['id'])))
-    credits = [text([im['caption']+'　', span(im['credit'], link=im['source_url']), '　'+string(im['rights'])])
-               for a in places for im in a['images']]
-    out += [fold('实景摄影与署名', credits), next(titles), text(lay['clock'])]
+    if show_credits(data):
+        credits = [text([im['caption']+'　', span(im['credit'], link=im['source_url']), '　'+string(im['rights'])])
+                   for a in places for im in a['images']]
+        out.append(fold('实景摄影与署名', credits))
+    out += [next(titles), text(lay['clock'])]
     for i,d in enumerate(days,1):
         if i==1 or d.get('group'):
             out.append(text(span(d['group'],bold=True),background='teal'))
@@ -256,7 +258,7 @@ def transport_tab(cfg, trip):
     return out
 
 
-def book_tab(cfg, days, alternatives, cases):
+def book_tab(cfg, days, alternatives, cases, credits):
     dt.date.fromisoformat(cfg['queried'])
     main = [l for d in days for l in d['legs']]
     legs = main+[l for d in alternatives for l in d['legs']]
@@ -267,7 +269,7 @@ def book_tab(cfg, days, alternatives, cases):
     if main:
         intro += f'主线合计 {km} 公里，{mins}{partial}。'
     driving = any(d.get('driving_hours_range') for d in days)
-    out = [chapter(3,1),text(cfg['queried']+' 查询。'+string(cfg['tip'])),tabs([map_group(g) for g in days+alternatives]),
+    out = [chapter(3,1),text(cfg['queried']+' 查询。'+string(cfg['tip'])),tabs([map_group(g, credits) for g in days+alternatives]),
            block('sub_sub_header','用时怎么读'),
            table('timing',[[date(d['date']),d['route'],d['nav'],d['planned']] for d in days],
                  highlights={i:'yellow' for i,d in enumerate(days,1) if d.get('highlight')=='yellow'},
@@ -317,7 +319,7 @@ def build(data):
            cards('summary',[(f'{len(days)} 天',cfg['nights']),*cfg['metrics']]),text(cfg['intro'])]
     cases = review(data)
     groups = [route_tab(data,days,decision),cost_tab(data,days,cases),transport_tab(transport,trip),
-              book_tab(data['book'],days,alternatives,cases)]
+              book_tab(data['book'],days,alternatives,cases,show_credits(data))]
     labels = [x[:2] for x in SPEC['tabs']]
     labels[2] = [transport.get('icon',labels[2][0]),transport.get('tab',labels[2][1])]
     top.append(tabs([(string(icon),string(name),body) for (icon,name),body in zip(labels,groups)]))

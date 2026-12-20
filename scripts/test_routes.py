@@ -96,6 +96,38 @@ class TestRoutes(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'空白'):
                 check_maps(d,root)
 
+    def test_credit_visibility(self):
+        d = self.d
+        d['guide'].pop('show_credits',None)
+        with TemporaryDirectory() as t:
+            root = Path(t)
+            sample_captures(d,root)
+            next(legs(d))['blocked'] = '测试拦截'
+            images = deepcopy(d['attractions'])
+            for value in (None, True, False):
+                if value is not None:
+                    d['guide']['show_credits'] = value
+                plan = build(d)
+                inspect(plan,d)
+                for asset in [plan['cover']]+[n['asset'] for n in walk(plan) if n['type']=='image']:
+                    if not (root/asset).exists():
+                        Image.new('RGB',(10,10)).save(root/asset)
+                files = exports(d,plan,root)
+                enabled = bool(value)
+                self.assertEqual('photos.csv' in files,enabled)
+                self.assertEqual('地图署名' in files['navigation.csv'],enabled)
+                self.assertEqual('测试数据' in files['navigation.csv'],enabled)
+                self.assertEqual(files['offline.html'].count('实景摄影与署名'),int(enabled))
+                self.assertEqual('测试数据' in files['offline.html'],enabled)
+                self.assertEqual(d['attractions'],images)
+                other = deepcopy(d)
+                other['guide']['show_credits'] = not enabled
+                with self.assertRaisesRegex(ValueError,'署名'):
+                    inspect(plan,other)
+            d['guide']['show_credits'] = 'false'
+            with self.assertRaisesRegex(ValueError,'布尔值'):
+                build(d)
+
     def test_archive(self):
         d = self.d
         with TemporaryDirectory() as t:
